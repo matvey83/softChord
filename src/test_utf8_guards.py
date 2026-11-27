@@ -6,15 +6,20 @@ Run with the desktop suite (test_song.py imports this module) or alone:
 
 Three scans, each failing with "file:line: what is wrong. Fix: what to do":
 
-- Desktop (src/*.py): text-mode open() and Path.read_text/write_text need
-  encoding='utf-8' (or 'utf-8-sig'); subprocess text needs an encoding;
-  no non-UTF-8 .encode()/.decode() codecs or Qt Latin-1/local 8-bit
-  conversions; QMimeData text flavors are UTF-8 bytes; QTextStream is UTF-8.
+- Desktop (src/ and its subfolders, tools/*.py, build_softChord.py,
+  start_softChord.py): text-mode open(), Path.open(), Path.read_text/
+  write_text, text-mode tempfile files, io.TextIOWrapper and logging file
+  handlers need encoding='utf-8' (or 'utf-8-sig'); subprocess text needs an
+  encoding (also through "from subprocess import run"); no non-UTF-8
+  .encode()/.decode() codecs or Qt Latin-1/local 8-bit conversions;
+  QMimeData text flavors are UTF-8 bytes; QTextStream is UTF-8.
 - Web (softChord_web/): text Blob/File types, data: URLs and text MIME types
   say charset=utf-8; no btoa/atob/escape on text; pages declare
   <meta charset="utf-8">.
-- iPhone (SoftChord/): String/Data conversions use .utf8 only, no lossy or
-  guessed encodings, and pasteboard text uses UTF-8 types.
+- iPhone (SoftChord/): String/Data conversions use .utf8 only (not an
+  encoding held in a variable, not String(decoding:as: UTF16.self)), no
+  lossy or guessed encodings, and pasteboard text uses UTF-8 types (not
+  pasteboard.string = text, which did not publish public.utf8-plain-text).
 
 Binary data is the only exemption: binary open() modes, image/*, wasm,
 octet-stream and SQLite types are allowed by rule (see BINARY_* below), and
@@ -75,6 +80,26 @@ _NON_UTF8_CLIPBOARD_TYPES = ("com.apple.traditional-mac-plain-text",
                              "public.utf16-plain-text",
                              "public.utf16-external-plain-text")
 _SUBPROCESS_CALLS = {"run", "check_output", "Popen", "call", "check_call"}
+# Always text (locale-decoded) unless an encoding is passed.
+_SUBPROCESS_TEXT_CALLS = {"getoutput", "getstatusoutput"}
+_PATH_TYPES = {"pathlib." + name for name in (
+    "Path", "PurePath", "PosixPath", "WindowsPath", "PurePosixPath",
+    "PureWindowsPath")}
+# tempfile files: (index of mode, index of encoding). The default mode is
+# "w+b", so only a text mode needs an encoding.
+_TEMPFILE_CALLS = {
+    "tempfile.TemporaryFile": (0, 2),
+    "tempfile.NamedTemporaryFile": (0, 2),
+    "tempfile.SpooledTemporaryFile": (1, 3),
+}
+# Text wrappers and logging handlers: index of the encoding argument.
+_TEXT_FILE_CALLS = {
+    "io.TextIOWrapper": 1,
+    "logging.FileHandler": 2,
+    "logging.handlers.WatchedFileHandler": 2,
+    "logging.handlers.RotatingFileHandler": 4,
+    "logging.handlers.TimedRotatingFileHandler": 4,
+}
 
 
 def _const_str(node):
@@ -144,6 +169,50 @@ def scan_python_source(source, filename):
     def add(node, problem, fix):
         findings.append(_finding(filename, node.lineno, problem, fix))
 
+    # Imported names, so "from subprocess import run" and
+    # "import tempfile as t" resolve to subprocess.run and tempfile.*.
+    aliases = {"Path": "pathlib.Path", "PurePath": "pathlib.PurePath"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module \
+                and not node.level:
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = \
+                    node.module + "." + alias.name
+
+    def resolve(dotted):
+        head, _, rest = (dotted or "").partition(".")
+        if head in aliases:
+            return aliases[head] + ("." + rest if rest else "")
+        return dotted or ""
+
+    # Names bound to a path: p = Path(...), q = p / "x", r = q.parent.
+    path_names = set()
+
+    def is_path(node):
+        if isinstance(node, ast.Call):
+            if resolve(_dotted(node.func)) in _PATH_TYPES:
+                return True
+            # p.with_suffix(".txt"), p.resolve()
+            return isinstance(node.func, ast.Attribute) and \
+                is_path(node.func.value)
+        if isinstance(node, ast.Attribute):
+            return is_path(node.value)  # p.parent
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return is_path(node.left)
+        return isinstance(node, ast.Name) and node.id in path_names
+
+    assigns = [node for node in ast.walk(tree)
+               if isinstance(node, ast.Assign)]
+    for _pass in range(3):
+        for node in assigns:
+            if is_path(node.value):
+                path_names.update(target.id for target in node.targets
+                                  if isinstance(target, ast.Name))
+
     # Module-level string constants, e.g. SOFTCHORD_LYRICS_MIME = "...".
     constants = {}
     for node in tree.body:
@@ -178,49 +247,70 @@ def scan_python_source(source, filename):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        name = _dotted(func) or ""
+        name = resolve(_dotted(func))
         attr = func.attr if isinstance(func, ast.Attribute) else None
+        last = name.rsplit(".", 1)[-1]
         line_text = lines[node.lineno - 1] if node.lineno <= len(lines) else ""
 
-        # open(), io.open(), codecs.open(), os.fdopen(), Path.open(mode).
+        # open(), io.open(), codecs.open(), os.fdopen(), Path.open(), and
+        # tempfile files opened in a text mode.
         mode = None
         is_open = False
+        index = 3  # open(file, mode, buffering, encoding)
         if name in ("open", "io.open", "codecs.open", "os.fdopen"):
             is_open = True
             mode = _arg(node, 1, "mode")
+            if name == "codecs.open":
+                index = 2
+        elif name in _TEMPFILE_CALLS:
+            mode_index, index = _TEMPFILE_CALLS[name]
+            mode = _arg(node, mode_index, "mode")
+            # The default mode is binary ("w+b").
+            is_open = mode is not None
         elif attr == "open" and (
                 (node.args and re.fullmatch(r"[rwxabtU+]+",
                                             _const_str(node.args[0]) or ""))
-                or _kwarg(node, "mode") is not None):
-            # Path(...).open("w"); other .open() calls (QBuffer, urllib
-            # openers, webbrowser) take no mode string.
+                or _kwarg(node, "mode") is not None
+                or any(_kwarg(node, key) is not None
+                       for key in ("encoding", "newline", "errors"))
+                or is_path(func.value)):
+            # Path(...).open() (text by default); a mode string or a text
+            # keyword also marks a file open. Other .open() calls (QBuffer,
+            # urllib openers, webbrowser, dialogs) take none of these.
             is_open = True
             mode = _arg(node, 0, "mode")
+            index = 2  # Path.open(mode, buffering, encoding)
         if is_open:
             mode_text = "r" if mode is None else _const_str(mode)
             if mode_text is None:
                 check_encoding(node, "open() with a mode that is not a "
-                               "literal", 3 if name != "codecs.open" else 2,
-                               True)
+                               "literal", index, True)
             elif "b" not in mode_text:
                 # Binary modes are the only exemption: bytes have no
                 # encoding.
-                index = 2 if name == "codecs.open" else 3
-                if attr == "open" and name not in ("io.open", "codecs.open",
-                                                   "os.fdopen"):
-                    index = 2  # Path.open(mode, buffering, encoding)
                 check_encoding(node, "open(..., %r) in text mode"
                                % mode_text, index, True)
+
+        elif name in _TEXT_FILE_CALLS:
+            check_encoding(node, "%s()" % name, _TEXT_FILE_CALLS[name], True)
+        elif name == "logging.basicConfig" and \
+                _kwarg(node, "filename") is not None:
+            check_encoding(node, "logging.basicConfig(filename=...)", 99,
+                           True)
 
         elif attr == "write_text":
             check_encoding(node, "write_text()", 1, True)
         elif attr == "read_text":
             check_encoding(node, "read_text()", 0, True)
 
-        elif attr in _SUBPROCESS_CALLS and name.startswith("subprocess."):
+        elif name.startswith("subprocess.") and last in _SUBPROCESS_CALLS:
             text = _kwarg(node, "text") or _kwarg(node, "universal_newlines")
             if isinstance(text, ast.Constant) and text.value:
                 check_encoding(node, "subprocess text output", 99, True)
+        elif name.startswith("subprocess.") and \
+                last in _SUBPROCESS_TEXT_CALLS:
+            check_encoding(node, "subprocess.%s() text output" % last, 99,
+                           True)
 
         elif attr in ("encode", "decode"):
             codec = _arg(node, 0, "encoding")
@@ -271,11 +361,27 @@ def _is_test_file(name):
                                                       ".test.js"))
 
 
+def _python_files():
+    """src/ and its subfolders, tools/*.py, and the scripts at the top."""
+    for root, dirs, files in os.walk(SRC_DIR):
+        dirs[:] = sorted(d for d in dirs
+                         if d != "__pycache__" and not d.startswith("."))
+        for name in sorted(files):
+            yield os.path.join(root, name)
+    tools = os.path.join(REPO_DIR, "tools")
+    if os.path.isdir(tools):
+        for name in sorted(os.listdir(tools)):
+            yield os.path.join(tools, name)
+    for name in ("build_softChord.py", "start_softChord.py"):
+        yield os.path.join(REPO_DIR, name)
+
+
 def scan_python_tree():
     findings = []
-    for name in sorted(os.listdir(SRC_DIR)):
-        if name.endswith((".py", ".pyw")) and not _is_test_file(name):
-            path = os.path.join(SRC_DIR, name)
+    for path in _python_files():
+        name = os.path.basename(path)
+        if name.endswith((".py", ".pyw")) and not _is_test_file(name) \
+                and os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
                 findings += scan_python_source(fh.read(), path)
     return findings
@@ -423,6 +529,21 @@ def scan_web_tree():
 
 _SWIFT_ENCODING = re.compile(
     r"\b(encoding|using)\s*:\s*(?:String\.Encoding)?\.(\w+)")
+# encoding:/using: given a variable instead of .utf8. Type names are
+# parameter declarations, e.g. func f(encoding: String.Encoding).
+_SWIFT_ENCODING_VALUE = re.compile(
+    r"\b(encoding|using)\s*:\s*([A-Za-z_][\w.]*)")
+_SWIFT_ENCODING_TYPES = {"String.Encoding", "NSString.Encoding", "UInt",
+                         "NSStringEncoding"}
+# String(decoding:as:) and friends name their codec as a type.
+_SWIFT_DECODING_CALL = re.compile(
+    r"\b(String|NSString)\s*\(\s*(decoding|validating)\s*:|"
+    r"\bdecodeCString\s*\(")
+_SWIFT_DECODING_AS = re.compile(r"\bas\s*:\s*((?:Unicode\.)?(\w+))\.self")
+# Setting .string alone did not publish public.utf8-plain-text
+# (ContentView.songShareCopy).
+_SWIFT_PASTEBOARD_STRING = re.compile(
+    r"[Pp]asteboard[\w.]*\.(string|strings)\s*=(?!=)")
 _SWIFT_ENCODING_CALL = re.compile(
     r"(String\s*\(|NSString\s*\(|\.data\s*\(|\.cString\s*\(|"
     r"\.write\s*\(|lengthOfBytes\s*\(|canBeConverted\s*\()")
@@ -488,6 +609,14 @@ def scan_swift_source(source, filename):
                 "write Data(text.utf8) as UTType.utf8PlainText (plainText "
                 "is allowed only beside it in the same setItems item)")
 
+    # Scanned across lines: the codec may be on a later line of the call.
+    for match in _SWIFT_DECODING_CALL.finditer(code):
+        codec = _SWIFT_DECODING_AS.search(_call_text(code, match.start()))
+        if codec and codec.group(2) != "UTF8":
+            add(code.count("\n", 0, match.start()),
+                "decoding as %s.self is not UTF-8" % codec.group(1),
+                "use as: UTF8.self")
+
     for index, line in enumerate(lines):
         for match in _SWIFT_ENCODING.finditer(line):
             # "encoding:" is always a text encoding; "using:" only in the
@@ -497,6 +626,21 @@ def scan_swift_source(source, filename):
                     or _SWIFT_ENCODING_CALL.search(line)):
                 add(index, "%s: .%s is not UTF-8" % match.groups(),
                     "use .utf8")
+        for match in _SWIFT_ENCODING_VALUE.finditer(line):
+            value = match.group(2)
+            if value == "String.Encoding.utf8" or \
+                    value.startswith("String.Encoding.") or \
+                    value in _SWIFT_ENCODING_TYPES:
+                continue  # .utf8, a member the rule above checks, or a type.
+            if match.group(1) == "encoding" or \
+                    _SWIFT_ENCODING_CALL.search(line):
+                add(index, "%s: %s is not a literal .utf8" % match.groups(),
+                    "pass .utf8 itself")
+        for match in _SWIFT_PASTEBOARD_STRING.finditer(line):
+            add(index, "pasteboard .%s = text does not publish "
+                "public.utf8-plain-text" % match.group(1),
+                "setItems([[UTType.utf8PlainText.identifier: "
+                "Data(text.utf8), UTType.plainText.identifier: text]])")
         if _SWIFT_NON_UTF8.search(line):
             add(index, "non-UTF-8 or lossy encoding (%s)"
                 % _SWIFT_NON_UTF8.search(line).group(0),
@@ -590,6 +734,73 @@ class TestDesktopUtf8Guard(_GuardCase):
             "buffer.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)\n"
             "opener.open(request, timeout=5)\n"), [])
 
+    def test_flags_path_open_in_default_text_mode(self):
+        self.assertFlags(self.scan("Path(p).open()\n"), "bad.py", 1,
+                         "without an encoding")
+        self.assertFlags(self.scan("pathlib.Path(p).open(newline='')\n"),
+                         "bad.py", 1, "without an encoding")
+        self.assertFlags(self.scan(
+            "from pathlib import Path as P\nP(p).open(errors='replace')\n"),
+            "bad.py", 2, "without an encoding")
+        self.assertFlags(self.scan(
+            "base = Path(d)\nout = base / 'x.txt'\n"
+            "with out.open() as fh:\n    pass\n"), "bad.py", 3,
+            "without an encoding")
+        self.assertFlags(self.scan(
+            "Path(d).with_suffix('.txt').open(mode)\n"), "bad.py", 1,
+            "not a literal")
+        self.assertFlags(self.scan("thing.open(newline='')\n"), "bad.py", 1,
+                         "without an encoding")
+        self.assertEqual(self.scan(
+            "Path(p).open(encoding='utf-8')\n"
+            "Path(p).open(newline='', encoding='utf-8-sig')\n"
+            "Path(p).open('rb')\n"
+            "zipfile.ZipFile(Path(p)).open(name)\n"
+            "dialog.open()\n"
+            "webbrowser.open(Path(p).as_uri())\n"), [])
+
+    def test_flags_text_tempfiles_wrappers_and_log_files(self):
+        self.assertFlags(self.scan(
+            "tempfile.NamedTemporaryFile('w', suffix='.txt')\n"),
+            "bad.py", 1, "text mode")
+        self.assertFlags(self.scan(
+            "from tempfile import TemporaryFile\nTemporaryFile(mode='w+')\n"),
+            "bad.py", 2, "text mode")
+        self.assertFlags(self.scan(
+            "tempfile.SpooledTemporaryFile(1024, 'w+')\n"), "bad.py", 1,
+            "text mode")
+        self.assertFlags(self.scan(
+            "fd, p = tempfile.mkstemp(text=True)\nfh = os.fdopen(fd, 'w')\n"),
+            "bad.py", 2, "text mode")
+        self.assertFlags(self.scan(
+            "from os import fdopen\nfdopen(fd, 'w')\n"), "bad.py", 2,
+            "text mode")
+        self.assertFlags(self.scan("io.TextIOWrapper(buf)\n"), "bad.py", 1,
+                         "io.TextIOWrapper()")
+        self.assertFlags(self.scan(
+            "io.TextIOWrapper(buf, 'cp1252')\n"), "bad.py", 1, "not UTF-8")
+        self.assertFlags(self.scan("logging.FileHandler(path)\n"),
+                         "bad.py", 1, "logging.FileHandler()")
+        self.assertFlags(self.scan(
+            "from logging.handlers import RotatingFileHandler\n"
+            "RotatingFileHandler(path, maxBytes=10)\n"), "bad.py", 2,
+            "RotatingFileHandler")
+        self.assertFlags(self.scan(
+            "logging.basicConfig(filename=path)\n"), "bad.py", 1,
+            "basicConfig")
+        self.assertEqual(self.scan(
+            "tempfile.NamedTemporaryFile(suffix='.pdf', delete=False)\n"
+            "tempfile.TemporaryFile('w+b')\n"
+            "tempfile.NamedTemporaryFile('w', encoding='utf-8')\n"
+            "tempfile.SpooledTemporaryFile(1024, 'w+', encoding='utf-8')\n"
+            "fd, p = tempfile.mkstemp()\nos.fdopen(fd, 'wb')\n"
+            "io.TextIOWrapper(buf, encoding='utf-8')\n"
+            "io.TextIOWrapper(buf, 'utf-8', newline='')\n"
+            "logging.FileHandler(path, encoding='utf-8')\n"
+            "logging.FileHandler(path, 'a', 'utf-8')\n"
+            "logging.basicConfig(level=logging.INFO)\n"
+            "logging.basicConfig(filename=path, encoding='utf-8')\n"), [])
+
     def test_flags_path_text_helpers_without_encoding(self):
         self.assertFlags(self.scan("Path(p).write_text(text)\n"), "bad.py",
                          1, "write_text()")
@@ -603,9 +814,25 @@ class TestDesktopUtf8Guard(_GuardCase):
         self.assertFlags(self.scan(
             "subprocess.run(cmd, capture_output=True, text=True)\n"),
             "bad.py", 1, "subprocess text output")
+        self.assertFlags(self.scan(
+            "from subprocess import run\nrun(cmd, text=True)\n"),
+            "bad.py", 2, "subprocess text output")
+        self.assertFlags(self.scan(
+            "from subprocess import check_output as co\n"
+            "co(cmd, universal_newlines=True)\n"),
+            "bad.py", 2, "subprocess text output")
+        self.assertFlags(self.scan(
+            "import subprocess as sp\nsp.Popen(cmd, text=True)\n"),
+            "bad.py", 2, "subprocess text output")
+        self.assertFlags(self.scan(
+            "from subprocess import getoutput\ngetoutput(cmd)\n"),
+            "bad.py", 2, "getoutput")
         self.assertEqual(self.scan(
             "subprocess.run(cmd, text=True, encoding='utf-8')\n"
-            "subprocess.run(cmd)\n"), [])
+            "subprocess.run(cmd)\n"
+            "from subprocess import run\n"
+            "run(cmd, text=True, encoding='utf-8')\nrun(cmd)\n"
+            "def run(*a, **k): pass\n"), [])
 
     def test_flags_codecs_that_are_not_utf8(self):
         self.assertFlags(self.scan("data = text.encode('latin-1')\n"),
@@ -752,6 +979,46 @@ class TestIosUtf8Guard(_GuardCase):
             "var c = Array(\"x\".utf16)\n"
             "// String(data: d, encoding: .ascii)\n"), [])
 
+    def test_flags_encodings_held_in_variables(self):
+        self.assertFlags(self.scan(
+            "let s = String(data: data, encoding: chosen)\n"),
+            "Bad.swift", 1, "encoding: chosen")
+        self.assertFlags(self.scan(
+            "let d = text.data(using: self.encoding)\n"),
+            "Bad.swift", 1, "using: self.encoding")
+        self.assertFlags(self.scan(
+            "try text.write(to: url, atomically: true, encoding: enc)\n"),
+            "Bad.swift", 1, "encoding: enc")
+        self.assertEqual(self.scan(
+            "let s = String(data: data, encoding: String.Encoding.utf8)\n"
+            "func load(encoding: String.Encoding) {}\n"
+            "let sorted = items.sorted(using: comparator)\n"), [])
+
+    def test_flags_decoding_as_other_unicode_forms(self):
+        self.assertFlags(self.scan(
+            "let s = String(decoding: bytes, as: UTF16.self)\n"),
+            "Bad.swift", 1, "UTF16.self")
+        self.assertFlags(self.scan(
+            "let s = String(\n    decoding: bytes,\n"
+            "    as: Unicode.UTF32.self)\n"), "Bad.swift", 1, "UTF32")
+        self.assertFlags(self.scan(
+            "let s = String.decodeCString(p, as: UTF16.self)\n"),
+            "Bad.swift", 1, "UTF16")
+        self.assertEqual(self.scan(
+            "let s = String(decoding: bytes, as: UTF8.self)\n"
+            "let t = String(decoding: bytes, as: Unicode.UTF8.self)\n"
+            "let n = raw.load(as: UInt32.self)\n"), [])
+
+    def test_flags_pasteboard_string_assignment(self):
+        self.assertFlags(self.scan("UIPasteboard.general.string = text\n"),
+                         "Bad.swift", 1, ".string = text")
+        self.assertFlags(self.scan(
+            "let a = 1\npasteboard.strings = [text]\n"), "Bad.swift", 2,
+            ".strings")
+        self.assertEqual(self.scan(
+            "let s = UIPasteboard.general.string\n"
+            "XCTAssertTrue(pasteboard.string == text)\n"), [])
+
     def test_flags_pasteboard_text_types_that_are_not_utf8(self):
         self.assertFlags(self.scan(
             "UIPasteboard.general.setData(data, forPasteboardType: "
@@ -784,7 +1051,6 @@ class TestIosUtf8Guard(_GuardCase):
             "Data(text.utf8), \"com.apple.traditional-mac-plain-text\": "
             "text]])\n"), "Bad.swift", 1, "traditional-mac")
         self.assertEqual(self.scan(
-            "UIPasteboard.general.string = text\n"
             "pasteboard.setItems([[UTType.png.identifier: data]])\n"
             "pasteboard.setData(Data(text.utf8), forPasteboardType: "
             "UTType.utf8PlainText.identifier)\n"

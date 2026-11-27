@@ -13,9 +13,15 @@ const skip = helper.skipUnlessBrowser();
 const SAMPLE = "Привет café 🎵";
 const SONG = { title: SAMPLE, text: SAMPLE + "\n" + SAMPLE, chords: [[0, "Am"], [7, "C"]] };
 
-// The page's own UTF-8 bytes of a copied string, decoded back.
-const DECODE = "(function (t) { return new TextDecoder('utf-8', { fatal: true })" +
-  ".decode(new TextEncoder().encode(t)); })";
+// Chords at 0 and 7 put C over the c of café.
+const WITH_CHORDS = "Am     C\r\n" + SAMPLE + "\r\n" + SAMPLE;
+// SAMPLE's UTF-8 bytes, written out: Привет, space, café, space, 🎵.
+const SAMPLE_UTF8 = [
+  0xd0, 0x9f, 0xd1, 0x80, 0xd0, 0xb8, 0xd0, 0xb2, 0xd0, 0xb5, 0xd1, 0x82,
+  0x20, 0x63, 0x61, 0x66, 0xc3, 0xa9, 0x20, 0xf0, 0x9f, 0x8e, 0xb5,
+];
+// The page's UTF-8 bytes of a copied string.
+const BYTES = "(function (t) { return Array.from(new TextEncoder().encode(t)); })";
 
 test("the page is UTF-8 and Copy song text copies the sample unchanged", { skip: skip }, function () {
   return inEditor([SONG], async function (page) {
@@ -25,13 +31,11 @@ test("the page is UTF-8 and Copy song text copies the sample unchanged", { skip:
     await click(page, "copy-text");
     await page.waitFor("window.__copied.length === 1", "the text copy");
     assert.equal(await page.eval("window.__copied[0]"), SAMPLE + "\r\n" + SAMPLE);
-    assert.equal(await page.eval(DECODE + "(window.__copied[0])"), SAMPLE + "\r\n" + SAMPLE);
+    assert.deepEqual(await page.eval(BYTES + "(window.__copied[0])"),
+      SAMPLE_UTF8.concat([0x0d, 0x0a], SAMPLE_UTF8));
     await click(page, "copy-chords");
     await page.waitFor("window.__copied.length === 2", "the copy with chords");
-    var withChords = await page.eval("window.__copied[1]");
-    assert.ok(withChords.startsWith("Am"), withChords);
-    assert.ok(withChords.endsWith("\r\n" + SAMPLE), withChords);
-    assert.equal(await page.eval(DECODE + "(window.__copied[1])"), withChords);
+    assert.equal(await page.eval("window.__copied[1]"), WITH_CHORDS);
   });
 });
 
@@ -47,6 +51,9 @@ test("the old select-and-copy fallback copies the sample unchanged", { skip: ski
     await page.waitFor("window.__copied.length === 1", "the text copy");
     // A textarea's value has \n line ends (HTML normalizes \r\n); the letters are the point here.
     assert.equal(await page.eval("window.__copied[0]"), "copy:" + SAMPLE + "\n" + SAMPLE);
+    await click(page, "copy-chords");
+    await page.waitFor("window.__copied.length === 2", "the copy with chords");
+    assert.equal(await page.eval("window.__copied[1]"), "copy:" + WITH_CHORDS.replace(/\r\n/g, "\n"));
   });
 });
 

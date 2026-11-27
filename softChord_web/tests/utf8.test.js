@@ -28,21 +28,35 @@ function chord(character, note, type) {
   };
 }
 
-function utf8RoundTrip(text) {
-  var bytes = new TextEncoder().encode(text);
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+// SAMPLE's UTF-8 bytes, written out: Привет, space, café, space, 🎵.
+const SAMPLE_UTF8 = [
+  0xd0, 0x9f, 0xd1, 0x80, 0xd0, 0xb8, 0xd0, 0xb2, 0xd0, 0xb5, 0xd1, 0x82,
+  0x20, 0x63, 0x61, 0x66, 0xc3, 0xa9, 0x20, 0xf0, 0x9f, 0x8e, 0xb5,
+];
+const CRLF = [0x0d, 0x0a];
+// "Am     C": the chord line over the sample (C over the c of café).
+const CHORD_LINE = "Am     C";
+const CHORD_LINE_UTF8 = [0x41, 0x6d, 0x20, 0x20, 0x20, 0x20, 0x20, 0x43];
+
+function utf8Bytes(text) {
+  return Array.from(new TextEncoder().encode(text));
 }
+
+test("the sample in this file is the UTF-8 bytes written out above", function () {
+  // Fails if this file is saved in another encoding or é is decomposed.
+  assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(SAMPLE_UTF8)), SAMPLE);
+});
 
 test("copied song text keeps Cyrillic, accents and emoji through UTF-8", function () {
   var text = SAMPLE + "\n" + SAMPLE;
   var chords = [chord(0, 9, 1), chord(7, 0)];
   var plain = SongText.render(text, chords, false);
   assert.equal(plain, SAMPLE + "\r\n" + SAMPLE);
-  assert.equal(utf8RoundTrip(plain), plain);
+  assert.deepEqual(utf8Bytes(plain), SAMPLE_UTF8.concat(CRLF, SAMPLE_UTF8));
   var withChords = SongText.render(text, chords, true);
-  assert.ok(withChords.endsWith(SAMPLE), withChords);
-  assert.equal(utf8RoundTrip(withChords), withChords);
-  assert.ok(!withChords.includes("?") && !withChords.includes("�"), withChords);
+  assert.equal(withChords, CHORD_LINE + "\r\n" + SAMPLE + "\r\n" + SAMPLE);
+  assert.deepEqual(utf8Bytes(withChords),
+    CHORD_LINE_UTF8.concat(CRLF, SAMPLE_UTF8, CRLF, SAMPLE_UTF8));
 });
 
 test("songbook text is read as UTF-8 and copies out unchanged", async function () {

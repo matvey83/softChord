@@ -3735,11 +3735,17 @@ class TestMoreAppOperations(unittest.TestCase):
             builtins.open = real_open
 
         encodings = {}
+        newlines = {}
         for args, kwargs in opened:
             if args and args[0] in (text_path, chordpro_path):
                 encodings[args[0]] = kwargs.get("encoding")
+                newlines[args[0]] = kwargs.get("newline")
         self.assertEqual(encodings.get(text_path), "utf-8-sig")
         self.assertEqual(encodings.get(chordpro_path), "utf-8-sig")
+        # The text already has \r\n. With the default newline, Windows
+        # would write each as \r\r\n.
+        self.assertEqual(newlines.get(text_path), "")
+        self.assertEqual(newlines.get(chordpro_path), "")
 
     def test_export_text_requires_one_selected_song(self):
         self._open_empty_temp_songbook()
@@ -8885,6 +8891,18 @@ class TestUtf8CopyAndExport(unittest.TestCase):
             "WHERE song_id = ? ORDER BY character_num", (song_id, )).fetchall()
         return title, text.replace("\r\n", "\n").rstrip("\n"), chords
 
+    # The exact copy and export text, the same on every OS. "Am     C" puts
+    # C over the c of café.
+    PLAIN = UTF8_SAMPLE + "\r\n" + UTF8_SAMPLE
+    WITH_CHORDS = "Am     C\r\n" + PLAIN
+    # UTF8_SAMPLE's UTF-8 bytes, written out: Привет, space, café, space, 🎵.
+    SAMPLE_UTF8 = (b"\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82"
+                   b" caf\xc3\xa9 \xf0\x9f\x8e\xb5")
+
+    def test_sample_is_the_utf8_bytes_written_out(self):
+        # Fails if this file is saved in another encoding or é is decomposed.
+        self.assertEqual(self.SAMPLE_UTF8.decode("utf-8"), UTF8_SAMPLE)
+
     def _clipboard_text_bytes(self):
         mime = QtWidgets.QApplication.clipboard().mimeData()
         self.assertIn("text/plain", mime.formats())
@@ -8892,9 +8910,8 @@ class TestUtf8CopyAndExport(unittest.TestCase):
 
     def test_copy_song_text_round_trips(self):
         self.app.copySongText()
-        expected = self.app.current_song.getAsText(include_chords=False)
-        self.assertIn(UTF8_SAMPLE, expected)
-        self.assertEqual(self._clipboard_text_bytes().decode("utf-8"), expected)
+        self.assertEqual(self._clipboard_text_bytes(),
+                         self.SAMPLE_UTF8 + b"\r\n" + self.SAMPLE_UTF8)
         self.app.pasteAsNewSong()
         _title, text, chords = self._last_song()
         self.assertEqual(text, self.lyrics)
@@ -8902,9 +8919,9 @@ class TestUtf8CopyAndExport(unittest.TestCase):
 
     def test_copy_song_text_with_chords_round_trips(self):
         self.app.copySongTextWithChords()
-        expected = self.app.current_song.getAsText()
-        self.assertTrue(expected.startswith("Am"), expected)
-        self.assertEqual(self._clipboard_text_bytes().decode("utf-8"), expected)
+        self.assertEqual(self._clipboard_text_bytes(),
+                         b"Am     C\r\n" + self.SAMPLE_UTF8 + b"\r\n"
+                         + self.SAMPLE_UTF8)
         self.app.pasteAsNewSong()
         _title, text, chords = self._last_song()
         self.assertEqual(text, self.lyrics)
@@ -8924,11 +8941,11 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         self.app.exportToText(path)
         with open(path, "rb") as fh:
             raw = fh.read()
-        # UTF-8 with a BOM, so Windows Notepad reads it as UTF-8 too.
-        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
-        expected = self.app.current_song.getAsText()
-        self.assertEqual(raw.decode("utf-8-sig"), expected)
-        self.assertEqual(read_import_text_file(path), expected)
+        # UTF-8 with a BOM, so Windows Notepad reads it as UTF-8 too, and
+        # \r\n written as is (not \r\r\n) on every OS.
+        self.assertEqual(raw, b"\xef\xbb\xbf" + b"Am     C\r\n"
+                         + self.SAMPLE_UTF8 + b"\r\n" + self.SAMPLE_UTF8)
+        self.assertEqual(read_import_text_file(path), self.WITH_CHORDS)
         self.app.importTextFiles([path])
         self.assertEqual(self._last_song(),
                          (UTF8_SAMPLE, self.lyrics, [(0, "Am"), (7, "C")]))
@@ -8942,6 +8959,7 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         text = raw.decode("utf-8-sig")
         self.assertIn("{title:%s}" % UTF8_SAMPLE, text)
         self.assertIn("[Am]Привет [C]café 🎵\r\n", text)
+        self.assertNotIn("\r\r", text)
         self.app.importFromChordPro(path)
         self.assertEqual(self._last_song(),
                          (UTF8_SAMPLE, self.lyrics, [(0, "Am"), (7, "C")]))
