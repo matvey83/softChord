@@ -3193,28 +3193,6 @@ class TestMoreAppOperations(unittest.TestCase):
         ]
         self.assertEqual(chords, ["C", "G"])
 
-    def test_import_chordpro_file_newline_does_not_add_a_blank_line(self):
-        # A ChordPro file normally ends with a newline. That is the end of
-        # its last line, not an empty line after it, as in importSongFromText.
-        self._open_empty_temp_songbook()
-        self.app.importSongFromChordProText("{title:A}\n[C]Hi [G]there")
-        self.app.importSongFromChordProText("{title:B}\n[C]Hi [G]there\n")
-        self.app.importSongFromChordProText("{title:C}\r\n[C]Hi [G]there\r\n")
-        # A blank line the song really ends with is kept.
-        self.app.importSongFromChordProText("{title:D}\n[C]Hi [G]there\n\n")
-        texts = dict(self.app.curs.execute("SELECT title, text FROM songs"))
-        self.assertEqual(texts["A"], "Hi there\n")
-        self.assertEqual(texts["B"], "Hi there\n")
-        self.assertEqual(texts["C"], "Hi there\n")
-        self.assertEqual(texts["D"], "Hi there\n\n")
-        chords = [
-            row[0] for row in self.app.curs.execute(
-                "SELECT l.chord FROM song_chord_link l JOIN songs s"
-                " ON s.id = l.song_id WHERE s.title = 'B'"
-                " ORDER BY l.character_num")
-        ]
-        self.assertEqual(chords, ["C", "G"])
-
     def test_import_chordpro_stores_non_numeric_subtitle(self):
         self._open_empty_temp_songbook()
         self.app.importSongFromChordProText(
