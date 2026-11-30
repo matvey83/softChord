@@ -3207,6 +3207,30 @@ class TestMoreAppOperations(unittest.TestCase):
         ]
         self.assertEqual(chords, ["C", "G"])
 
+    def test_import_chordpro_keeps_a_real_trailing_blank_line(self):
+        # 179dca3 cases, adapted to this branch's import: a real trailing
+        # blank line is kept; CRLF and \r\r\n are one line end each, so
+        # they do not add an extra blank line. No case pins a file that has
+        # no final newline (the owner is still deciding that rule).
+        self._open_empty_temp_songbook()
+        self.app.importSongFromChordProText(
+            "{title:CRLF}\r\n[C]Hi [G]there\r\n")
+        self.app.importSongFromChordProText(
+            "{title:CRCRLF}\r\r\n[C]Hi [G]there\r\r\n")
+        self.app.importSongFromChordProText(
+            "{title:Blank}\n[C]Hi [G]there\n\n")
+        texts = dict(self.app.curs.execute("SELECT title, text FROM songs"))
+        self.assertEqual(texts["CRLF"], "Hi there\n")
+        self.assertEqual(texts["CRCRLF"], "Hi there\n")
+        self.assertEqual(texts["Blank"], "Hi there\n\n")
+        chords = [
+            row[0] for row in self.app.curs.execute(
+                "SELECT l.chord FROM song_chord_link l JOIN songs s"
+                " ON s.id = l.song_id WHERE s.title = 'Blank'"
+                " ORDER BY l.character_num")
+        ]
+        self.assertEqual(chords, ["C", "G"])
+
     def test_import_chordpro_stores_non_numeric_subtitle(self):
         self._open_empty_temp_songbook()
         self.app.importSongFromChordProText(
