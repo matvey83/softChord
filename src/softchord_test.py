@@ -1401,6 +1401,43 @@ class SoftChordEditorTest(unittest.TestCase):
         QtWidgets.QApplication.processEvents()
         self.assertEqual(finished, [])
 
+    def test_an_unexpected_emit_error_is_not_silenced_but_the_flight_is_dropped(self):
+        """Only RuntimeError (a deleted Qt object) is expected from emit.
+
+        Any other error reaches threading.excepthook, so a bug is not hidden,
+        and the flight is still closed and dropped.
+        """
+        import softchord_auth
+
+        account = self._swap_account(
+            lambda exchange: None, origin=self._contract()["publicOrigin"])
+        emitted = []
+        original_emit = softchord_auth._Flight.emit
+
+        def failing_emit(flight, result):
+            emitted.append(flight)
+            raise TypeError("unexpected")
+
+        hooked = []
+        original_hook = threading.excepthook
+        threading.excepthook = lambda args: hooked.append(args.exc_type)
+        self.addCleanup(setattr, threading, "excepthook", original_hook)
+        softchord_auth._Flight.emit = failing_emit
+        self.addCleanup(setattr, softchord_auth._Flight, "emit", original_emit)
+        finished = []
+        account._start(lambda: "result", finished.append)
+
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not hooked:
+            time.sleep(0.01)
+        self.assertEqual(hooked, [TypeError])
+        self.assertEqual(len(emitted), 1)
+        with softchord_auth._FLIGHTS_LOCK:
+            self.assertNotIn(emitted[0], softchord_auth._FLIGHTS)
+        self.assertIsNone(emitted[0]._signals)
+        QtWidgets.QApplication.processEvents()
+        self.assertEqual(finished, [])
+
     def test_sign_out_everywhere_posts_logout_all(self):
         """Logout-all matches the contract: bearer, JSON, and an empty object."""
         from softchord_auth import HttpResult, JsonEnforcingTransport

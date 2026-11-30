@@ -787,17 +787,24 @@ class AccountController(QtCore.QObject):
             except Exception as exc:
                 _log_failure(exc)
                 result = None
+            emitted = False
             try:
                 flight.emit(result)
-            except Exception as exc:
-                # Usually RuntimeError: the signals object was already
-                # deleted. Nothing was queued, so on_finished will not run
-                # and clean up. Close and drop the flight here so it does not
-                # leak. Both are safe to repeat. settled is not emitted: it
-                # is a GUI-thread signal.
+                emitted = True
+            except RuntimeError as exc:
+                # The signals object was already deleted (PyQt raises
+                # RuntimeError for a deleted C++ object). Only that is
+                # expected here and silenced. Anything else is a bug: it
+                # still reaches threading.excepthook, after the cleanup below.
                 _log_failure(exc)
-                flight.close()
-                _drop_flight(flight)
+            finally:
+                if not emitted:
+                    # Nothing was queued, so on_finished will not run and
+                    # clean up. Close and drop the flight here so it does not
+                    # leak. Both are safe to repeat. settled is not emitted:
+                    # it is a GUI-thread signal.
+                    flight.close()
+                    _drop_flight(flight)
 
         signals.finished.connect(
             on_finished, QtCore.Qt.ConnectionType.QueuedConnection)
