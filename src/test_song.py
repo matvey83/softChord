@@ -2781,6 +2781,16 @@ class TestSongMetadataAndSongbookOps(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertEqual(self.app.current_song.title, previous)
 
+
+    # SQLite on Windows opens the songbook without FILE_SHARE_DELETE, so no
+    # program can rename or replace it while it is open (WinError 32), and
+    # SQLITE_READONLY_DBMOVED, which reopen() handles, comes only from the
+    # Unix VFS. The case these tests cover cannot happen on Windows.
+    _REPLACED_FILE_SKIP = unittest.skipIf(
+        sys.platform == "win32",
+        "an open songbook cannot be replaced on Windows")
+
+    @_REPLACED_FILE_SKIP
     def test_title_edit_reopens_a_replaced_songbook_file(self):
         path = self.app.current_songbook_filename
         replaced = path + ".replaced"
@@ -2805,6 +2815,7 @@ class TestSongMetadataAndSongbookOps(unittest.TestCase):
             old.close()
         self.assertEqual(old_title, "Test Song")
 
+    @_REPLACED_FILE_SKIP
     def test_store_write_saves_to_the_replaced_songbook_file(self):
         path = self.app.current_songbook_filename
         song_id = self.app.current_song.id
