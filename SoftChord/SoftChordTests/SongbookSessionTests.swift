@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 @testable import SoftChord
 
 @Suite(.serialized)
@@ -406,6 +407,141 @@ struct SongbookSessionTests {
         let same = SongSessionEdits.commit(id: 1, text: "Hello", chords: chords, steps: 0, source: source)
         #expect(same == nil)
         #expect(SongSessionEdits.copy(for: 1) == nil)
+    }
+
+    // MARK: .songbook document type and files handed to the app
+
+    /// The app declares the same type as the desktop (softchord.spec). Tests
+    /// run inside the app, so its Info.plist is the main bundle's.
+    @Test func theSongbookTypeIsDeclaredLikeTheDesktop() throws {
+        #expect(SongbookSession.songbookTypeIdentifier == "com.matvey83.softchord.songbook")
+        #expect(SongbookSession.songbookFileExtension == "songbook")
+        #expect(SongbookSession.songbookMIMEType == "application/x-softchord-songbook")
+
+        let info = try #require(Bundle.main.infoDictionary)
+        let exported = try #require(info["UTExportedTypeDeclarations"] as? [[String: Any]])
+        let declaration = try #require(exported.first {
+            $0["UTTypeIdentifier"] as? String == SongbookSession.songbookTypeIdentifier
+        })
+        #expect(declaration["UTTypeConformsTo"] as? [String] == ["public.data", "public.content"])
+        let tags = try #require(declaration["UTTypeTagSpecification"] as? [String: Any])
+        #expect(tags["public.filename-extension"] as? [String] == ["songbook"])
+        #expect(tags["public.mime-type"] as? [String] == ["application/x-softchord-songbook"])
+
+        let documents = try #require(info["CFBundleDocumentTypes"] as? [[String: Any]])
+        let document = try #require(documents.first {
+            ($0["LSItemContentTypes"] as? [String]) == [SongbookSession.songbookTypeIdentifier]
+        })
+        #expect(document["CFBundleTypeRole"] as? String == "Viewer")
+        #expect(document["LSHandlerRank"] as? String == "Owner")
+        #expect(info["LSSupportsOpeningDocumentsInPlace"] as? Bool == true)
+    }
+
+    @Test func theDeclaredTypeResolvesFromTheExtension() throws {
+        let type = SongbookSession.songbookContentType
+        #expect(type.identifier == SongbookSession.songbookTypeIdentifier)
+        #expect(type.conforms(to: .data))
+        #expect(type.conforms(to: .content))
+        #expect(type.preferredFilenameExtension == "songbook")
+        #expect(type.preferredMIMEType == "application/x-softchord-songbook")
+        let byExtension = try #require(UTType(filenameExtension: "songbook"))
+        #expect(byExtension.identifier == SongbookSession.songbookTypeIdentifier)
+        let byMIME = try #require(UTType(mimeType: "application/x-softchord-songbook"))
+        #expect(byMIME.identifier == SongbookSession.songbookTypeIdentifier)
+    }
+
+    @Test func onlyFileURLsAreOpenedAsSongbooks() {
+        let file = URL(fileURLWithPath: "/tmp/Inbox/Mine.songbook")
+        #expect(SongbookIncomingURL.change(for: file) == .openURL(file))
+        // A file of another kind still goes to openPickedFile, which refuses it.
+        let other = URL(fileURLWithPath: "/tmp/notes.txt")
+        #expect(SongbookIncomingURL.change(for: other) == .openURL(other))
+        // The login link scheme is not handled by the songbook path.
+        #expect(SongbookIncomingURL.change(for: URL(string: "softchord://login?token=abc")!) == nil)
+        #expect(SongbookIncomingURL.change(for: URL(string: "https://example.com/a.songbook")!) == nil)
+    }
+
+    /// A file handed to the app asks about a dirty draft first, the same as
+    /// Open from Files…, and needs no picker once Save or Don't Save is chosen.
+    @Test @MainActor func anIncomingFileAsksAboutAnUnsavedDraftFirst() {
+        SongSessionEdits.reset()
+        defer { SongSessionEdits.reset() }
+        let session = SongbookSession(
+            demoName: "demo", demoURL: URL(fileURLWithPath: "/nonexistent.songbook"),
+            songs: [SongTitle(id: 7, title: "Song")])
+        let file = URL(fileURLWithPath: "/tmp/Incoming.songbook")
+        let change = SongbookChangeRequest.openURL(file)
+        let source = SongSource(text: "Hello", chords: [])
+        let draft = SongSessionEdits.UnsavedDraft(
+            songId: 7, title: "Song",
+            text: "Hello you", chords: [], steps: 0,
+            startText: source.text, startChords: source.chords,
+            source: source)
+        func incoming() -> SongbookChangeDecision {
+            session.request(change, dirty: SongSessionEdits.unsavedDraft != nil)
+        }
+
+        #expect(incoming() == .proceed(change))
+
+        SongSessionEdits.publish(draft, for: 7)
+        #expect(incoming() == .askToLeave(change))
+        // Cancel: nothing opens and the draft is kept.
+        #expect(SongLeavePrompt.resolvingUnsavedDraft(.cancel, before: change) == nil)
+        #expect(SongSessionEdits.unsavedDraft == draft)
+        #expect(SongSessionEdits.copy(for: 7) == nil)
+        // Don't Save: open, nothing kept yet (a successful open resets edits).
+        #expect(SongLeavePrompt.resolvingUnsavedDraft(.dontSave, before: change) == change)
+        #expect(SongSessionEdits.unsavedDraft == draft)
+        // Save: the draft is kept for this run first.
+        #expect(SongLeavePrompt.resolvingUnsavedDraft(.save, before: change) == change)
+        #expect(SongSessionEdits.unsavedDraft == nil)
+        #expect(SongSessionEdits.copy(for: 7) == SongSessionEdits.Copy(
+            text: "Hello you", chords: nil, steps: 0))
+
+        // The gate runs a file URL at once; only Open from Files… waits.
+        var gate = SongbookImporterGate()
+        let next = gate.next(after: change, alertAlreadyGone: false)
+        #expect(next == .perform(change))
+        #expect(!gate.waitingForAlert)
+    }
+
+    /// An incoming URL opens through the picker's path: a songbook is added
+    /// and opened, and a file that is not one leaves the current songbook.
+    @Test @MainActor func anIncomingFileOpensThroughThePickerPath() throws {
+        let demo = try scratchSongbook(named: "zvuki_neba.songbook")
+        let incoming = try scratchSongbook(named: "AirDropped.songbook")
+        let invalid = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notes-\(UUID().uuidString).songbook")
+        try Data("not a database".utf8).write(to: invalid)
+        defer { cleanup(demo); cleanup(incoming); cleanup(invalid) }
+        SongSessionEdits.reset()
+        var session = SongbookSession(demoName: "zvuki_neba", demoURL: demo, songs: nil)
+        defer {
+            Songbook.useBundledDemo()
+            SongSessionEdits.reset()
+        }
+
+        guard case .openURL(let bad)? = SongbookIncomingURL.change(for: invalid) else {
+            Issue.record("expected a file URL to open")
+            return
+        }
+        let badFailure = session.openPickedFile(bad)
+        #expect(badFailure != nil)
+        #expect(session.displayName == "zvuki_neba")
+        #expect(session.entries.count == 1)
+
+        guard case .openURL(let good)? = SongbookIncomingURL.change(for: incoming) else {
+            Issue.record("expected a file URL to open")
+            return
+        }
+        let goodFailure = session.openPickedFile(good)
+        #expect(goodFailure == nil)
+        #expect(session.displayName == "AirDropped")
+        #expect(session.entries.map(\.displayName) == ["zvuki_neba", "AirDropped"])
+        #expect(session.songs.map(\.title) == ["Alpha", "beta Song"])
+        // The original file is not changed or moved.
+        #expect(FileManager.default.fileExists(atPath: incoming.path))
+        #expect(session.current?.url != incoming)
     }
 }
 

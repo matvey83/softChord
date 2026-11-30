@@ -77,10 +77,27 @@ nonisolated enum SongbookOpenFailure: Equatable {
     }
 }
 
-/// Switching My songbooks or choosing Open from Files….
+/// Switching My songbooks, choosing Open from Files…, or a .songbook file the
+/// system hands the app (Files, AirDrop, Open in…).
 nonisolated enum SongbookChangeRequest: Equatable {
     case switchTo(UUID)
     case openFile
+    /// A file URL from `onOpenURL`. It opens through `openPickedFile`, the
+    /// same path as the file picker, so no picker is presented.
+    case openURL(URL)
+}
+
+/// URLs the system opens the app with. A file URL is a document to open (the
+/// app is registered only for .songbook, and `openPickedFile` still checks the
+/// file is a songbook). Anything else, such as the softchord:// login link,
+/// is not handled here; sign-in is not wired yet.
+nonisolated enum SongbookIncomingURL {
+    static func change(for url: URL) -> SongbookChangeRequest? {
+        guard url.isFileURL else {
+            return nil
+        }
+        return .openURL(url)
+    }
 }
 
 nonisolated enum SongbookChangeDecision: Equatable {
@@ -104,7 +121,7 @@ nonisolated struct SongbookImporterGate: Equatable {
     /// perform now, or nil when it waits for `alertDismissed()`.
     mutating func resolved(_ change: SongbookChangeRequest) -> SongbookChangeRequest? {
         switch change {
-        case .switchTo:
+        case .switchTo, .openURL:
             return change
         case .openFile:
             waitingForAlert = true
@@ -171,11 +188,21 @@ nonisolated struct SongbookSession: Equatable {
         current?.displayName ?? Songbook.demoResourceName
     }
 
-    /// The .songbook type if the system knows it, otherwise a generic data type
-    /// so the file picker still opens. The app is not registered as a document
-    /// handler for the extension (that is later).
+    /// The songbook type the app declares in Info.plist
+    /// (UTExportedTypeDeclarations). The same identifier, extension and MIME
+    /// type as the desktop app (softchord.spec, packaging/linux).
+    static let songbookTypeIdentifier = "com.matvey83.softchord.songbook"
+    static let songbookFileExtension = "songbook"
+    static let songbookMIMEType = "application/x-softchord-songbook"
+
+    /// The declared .songbook type. If the declaration is somehow not
+    /// registered, fall back to whatever the system maps the extension to, or
+    /// a generic data type, so the file picker still opens.
     static var songbookContentType: UTType {
-        UTType(filenameExtension: "songbook") ?? .data
+        if let declared = UTType(songbookTypeIdentifier), declared.conforms(to: .data) {
+            return declared
+        }
+        return UTType(filenameExtension: songbookFileExtension) ?? .data
     }
 
     static var temporaryDirectory: URL {
