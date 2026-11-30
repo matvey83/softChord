@@ -8879,9 +8879,9 @@ class TestUtf8CopyAndExport(unittest.TestCase):
     def _last_song(self):
         """(title, text, [(character_num, chord)]) of the newest song.
 
-        Line ends are compared as \\n: copies and exports use \\r\\n, and
-        importing them keeps a \\r and adds a last \\n. That is not about
-        the encoding, which is what these tests check.
+        Copies and exports use \\r\\n. Importing them stores \\n only (no
+        \\r), with a last \\n only when the input ended with a line end, so
+        the text is returned as stored and compared exactly.
         """
         song_id, title, text = self.app.curs.execute(
             "SELECT id, title, text FROM songs ORDER BY id DESC LIMIT 1"
@@ -8889,7 +8889,8 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         chords = self.app.curs.execute(
             "SELECT character_num, chord FROM song_chord_link "
             "WHERE song_id = ? ORDER BY character_num", (song_id, )).fetchall()
-        return title, text.replace("\r\n", "\n").rstrip("\n"), chords
+        self.assertNotIn("\r", text)
+        return title, text, chords
 
     # The exact copy and export text, the same on every OS. "Am     C" puts
     # C over the c of café.
@@ -8964,6 +8965,82 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         self.assertEqual(self._last_song(),
                          (UTF8_SAMPLE, self.lyrics, [(0, "Am"), (7, "C")]))
 
+    def _export_import_export(self, export, import_, suffix):
+        first = os.path.join(self.dir, "first" + suffix)
+        second = os.path.join(self.dir, "second" + suffix)
+        export(first)
+        import_(first)
+        # The import selects the new song, so the next export is that song.
+        self.assertNotEqual(self.app.current_song.id, 0)
+        export(second)
+        with open(first, "rb") as fh:
+            first_bytes = fh.read()
+        with open(second, "rb") as fh:
+            second_bytes = fh.read()
+        return first_bytes, second_bytes
+
+    def test_text_export_import_export_is_byte_identical(self):
+        first, second = self._export_import_export(
+            self.app.exportToText, lambda path: self.app.importTextFiles([path]),
+            ".txt")
+        self.assertEqual(first, b"\xef\xbb\xbf" + b"Am     C\r\n"
+                         + self.SAMPLE_UTF8 + b"\r\n" + self.SAMPLE_UTF8)
+        self.assertEqual(second, first)
+        self.assertNotIn(b"\r\r", second)
+
+    def test_chordpro_export_import_export_is_byte_identical(self):
+        first, second = self._export_import_export(
+            self.app.exportToChordPro, self.app.importFromChordPro, ".chordpro")
+        self.assertTrue(first.startswith(b"\xef\xbb\xbf"))
+        self.assertIn(b"\r\n", first)
+        self.assertEqual(second, first)
+        self.assertNotIn(b"\r\r", second)
+
+    def test_imported_crlf_and_cr_files_store_no_cr(self):
+        second_line = "G"
+        for name, eol in (("crlf", "\r\n"), ("cr", "\r"), ("lf", "\n")):
+            with self.subTest(line_end=name):
+                path = os.path.join(self.dir, name + ".txt")
+                text = eol.join(["Am     C", UTF8_SAMPLE, second_line,
+                                 UTF8_SAMPLE]) + eol
+                with open(path, "wb") as fh:
+                    fh.write(text.encode("utf-8"))
+                self.app.importTextFiles([path])
+                title, stored, chords = self._last_song()
+                self.assertEqual(title, name)
+                # The file ends with a line end, so the stored text does too
+                # (as \n); an export, which has none, comes back without.
+                self.assertEqual(stored, self.lyrics + "\n")
+                # The chord over the second lyric line keeps its letter: the
+                # first line plus one \n, with no \r counted.
+                self.assertEqual(
+                    chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_imported_crlf_chordpro_stores_no_cr(self):
+        for name, eol in (("crlf", "\r\n"), ("cr", "\r")):
+            with self.subTest(line_end=name):
+                path = os.path.join(self.dir, name + ".chordpro")
+                text = eol.join(["{title:%s}" % name, "[Am]Привет [C]café 🎵",
+                                 "[G]" + UTF8_SAMPLE]) + eol
+                with open(path, "wb") as fh:
+                    fh.write(text.encode("utf-8"))
+                self.app.importFromChordPro(path)
+                title, stored, chords = self._last_song()
+                self.assertEqual(title, name)
+                # The file ends with a line end, so the stored text does too
+                # (as \n); an export, which has none, comes back without.
+                self.assertEqual(stored, self.lyrics + "\n")
+                self.assertEqual(
+                    chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_pasted_crlf_text_stores_no_cr(self):
+        QtWidgets.QApplication.clipboard().setText(
+            "Am     C\r\n" + UTF8_SAMPLE + "\r" + UTF8_SAMPLE + "\r\n")
+        self.app.pasteAsNewSong()
+        _title, stored, chords = self._last_song()
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(chords, [(0, "Am"), (7, "C")])
+
     def test_import_reads_utf8_with_and_without_bom(self):
         for prefix in (b"", b"\xef\xbb\xbf"):
             path = os.path.join(self.dir, "in.txt")
@@ -8989,23 +9066,29 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         self.assertEqual(raw, self.lyrics.encode("utf-8"))
 
     def _pdf_text(self, path):
+        """(page count, all extracted text) of the PDF at path."""
         from PyQt6.QtPdf import QPdfDocument
         doc = QPdfDocument(None)
         self.assertEqual(doc.load(path), QPdfDocument.Error.None_)
         try:
-            return "".join(doc.getAllText(page).text()
-                           for page in range(doc.pageCount()))
+            pages = doc.pageCount()
+            return pages, "".join(doc.getAllText(page).text()
+                                  for page in range(pages))
         finally:
             doc.close()
 
     def _assert_pdf_has_text(self, path, expected):
-        # On Windows CI, QtPdf's getAllText returns "" for these PDFs, so
-        # there is nothing to check. Skip only then; any non-empty text that
-        # lacks `expected` still fails on every platform.
-        text = self._pdf_text(path)
+        # On Windows CI, QtPdf's getAllText returns "" for these PDFs; the
+        # cause is not determined (the PDF may have no text layer). Skip only
+        # then, and only for a PDF that has at least one page, so an empty
+        # PDF still fails. Any non-empty text that lacks `expected` still
+        # fails on every platform.
+        pages, text = self._pdf_text(path)
+        self.assertGreaterEqual(pages, 1)
         if sys.platform == "win32" and text == "":
-            self.skipTest("QtPdf extracts no text from PDFs on Windows; "
-                          "PDF Unicode text is verified on Linux/macOS only")
+            self.skipTest("QtPdf getAllText returns no text on Windows "
+                          "(cause not determined); PDF Unicode text is "
+                          "checked only where it extracts text (Linux CI)")
         self.assertIn(expected, text)
 
     # The emoji is not checked in PDFs: it is drawn from a color bitmap font
