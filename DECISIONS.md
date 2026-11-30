@@ -247,3 +247,10 @@ Pasted and opened `https` or `http` links must match `SoftChordAPIOrigin` and th
 ### 2026-11-10 — Not built on this machine
 
 This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and the contract fixture sit in synchronized Xcode folders (app target and SoftChordTests). `Info.plist` is excluded from that folder's resource membership and referenced as `INFOPLIST_FILE` so it merges with the generated plist.
+
+## 2026-11-26 — UTF-8 text (PR #21)
+
+- Exports keep the UTF-8 BOM (`utf-8-sig`), as before, so Windows Notepad opens them as UTF-8. Reads accept a file with or without one.
+- Both exports open with `newline=''`. The text already has `\r\n` (`getAsText`, and ChordPro adds it), so the default newline would write `\r\r\n` on Windows. The bytes are now the same on every OS, and the tests compare them exactly.
+- The legacy text import's fallback order (utf-8-sig, cp1250, cp1252, latin-1) is unchanged. Its cp1251 limit is in `KNOWN_ISSUES.md`.
+- `src/test_utf8_guards.py` scans the source instead of running every path. It runs inside `python test_song.py`. Its blind spots are listed in `KNOWN_ISSUES.md`. A real exception goes in an allowlist with the file, the exact snippet and the reason.
