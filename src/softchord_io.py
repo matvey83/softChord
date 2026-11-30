@@ -359,7 +359,7 @@ class SongbookIO:
         if text_file:
             self.setWaitCursor()
             try:
-                with open(text_file, 'w', encoding='utf-8-sig') as fh:
+                with open(text_file, 'w', encoding='utf-8-sig', newline='') as fh:
                     for song_id in self.getSelectedSongIds():
                         # NOTE for now there will always be only one song exported.
                         song = self._songForOutput(song_id)
@@ -400,7 +400,7 @@ class SongbookIO:
         if filename:
             self.setWaitCursor()
             try:
-                with open(filename, 'w', encoding='utf-8-sig') as fh:
+                with open(filename, 'w', encoding='utf-8-sig', newline='') as fh:
                     for song_id in self.getSelectedSongIds():
                         # NOTE for now there will always be only one song exported.
                         song = self._songForOutput(song_id)
