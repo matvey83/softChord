@@ -27,6 +27,7 @@ import html
 import inspect
 import re
 import types
+import unicodedata
 
 from PyQt6 import QtCore, QtGui, QtWidgets, QtPrintSupport
 from PyQt6.QtCore import Qt
@@ -9022,7 +9023,17 @@ class TestUtf8CopyAndExport(unittest.TestCase):
                 mock.patch.object(QtWidgets.QFileDialog,
                                   "getExistingDirectory", return_value=out):
             self.app.exportToMultiplePdfs()
-        self.assertEqual(os.listdir(out), [UTF8_SAMPLE + ".pdf"])
+        # APFS (macOS) returns NFD names from os.listdir (é as e + combining
+        # acute) even when the app wrote the NFC title. Compare NFC forms.
+        expected = unicodedata.normalize("NFC", UTF8_SAMPLE + ".pdf")
+        listed = [unicodedata.normalize("NFC", name)
+                  for name in os.listdir(out)]
+        self.assertEqual(listed, [expected])
+        # The same comparison must hold when listdir returns NFD, as on macOS.
+        nfd_listed = [unicodedata.normalize("NFD", UTF8_SAMPLE + ".pdf")]
+        self.assertEqual(
+            [unicodedata.normalize("NFC", name) for name in nfd_listed],
+            [expected])
         self._assert_pdf_has_text(os.path.join(out, UTF8_SAMPLE + ".pdf"),
                                   "Привет café")
 
