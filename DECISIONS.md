@@ -247,3 +247,11 @@ Pasted and opened `https` or `http` links must match `SoftChordAPIOrigin` and th
 ### 2026-11-10 — Not built on this machine
 
 This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and the contract fixture sit in synchronized Xcode folders (app target and SoftChordTests). `Info.plist` is excluded from that folder's resource membership and referenced as `INFOPLIST_FILE` so it merges with the generated plist.
+
+### 2026-11-30 — iOS opens .songbook files from Files and AirDrop
+
+The iOS app declares `com.matvey83.softchord.songbook` in `UTExportedTypeDeclarations`, with the same extension (`songbook`), MIME type (`application/x-softchord-songbook`), description and conformance (`public.data`, `public.content`) as the macOS app in `softchord.spec`. It is exported, not imported, because SoftChord owns the type; the Mac and iOS apps are the same publisher, so both exporting it is consistent. `src/test_song.py` (`TestIosSongbookDocumentType`) checks the iOS plist against the spec and `packaging/linux` on every desktop CI run.
+
+`CFBundleDocumentTypes` lists the type with role Viewer and rank Owner. The desktop is an Editor, but the iOS app never writes the file it opens: it reads a read-only temporary copy. `LSSupportsOpeningDocumentsInPlace` is true, so Files hands over the original, security-scoped URL instead of copying it into Documents/Inbox; `SongbookSession.openPickedFile` already starts and stops security-scoped access and copies the file, so a file from `onOpenURL` goes through exactly the picker's path (size and iCloud checks, format check, a failure keeps the current songbook).
+
+`onOpenURL` is on the song list's NavigationStack. A file URL becomes `SongbookChangeRequest.openURL`, which asks Save / Don't Save / Cancel about a published dirty draft like Open from Files…, from an alert on the NavigationStack so it shows over a song page. Cancel keeps the draft and the page. A successful open clears the navigation path. Other URLs (`softchord://`) are still not handled, as before.
