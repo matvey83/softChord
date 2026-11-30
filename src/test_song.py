@@ -7845,6 +7845,14 @@ class TestBriefNotes(unittest.TestCase):
         self.assertEqual(note.geometry().bottom(), at.bottom())
 
 
+def _native_chords_shortcut(ui):
+    """The Chords shortcut as the toolbar tooltip writes it: ⌘K on macOS."""
+    text = ui.actionChordEditorMode.shortcut().toString(
+        QtGui.QKeySequence.SequenceFormat.NativeText)
+    assert text == ("⌘K" if sys.platform == "darwin" else "Ctrl+K"), text
+    return text
+
+
 class TestSaveAndDiscard(unittest.TestCase):
     """The open song is one draft until Save, Discard, or leaving it."""
 
@@ -7952,7 +7960,9 @@ class TestSaveAndDiscard(unittest.TestCase):
         for action in toolbar.toolbarActions():
             if action in toolbar._icons:
                 self.assertFalse(action.icon().isNull(), action.objectName())
-        self.assertIn(ui.actionChordEditorMode.shortcut().toString(),
+        # The tooltip shows the shortcut as the platform writes it (⌘K on a
+        # Mac, Ctrl+K elsewhere), not the portable "Ctrl+K".
+        self.assertIn(_native_chords_shortcut(ui),
                       ui.actionChordEditorMode.toolTip())
         self.assertEqual(ui.actionZoomActual.shortcut().toString(), "Ctrl+0")
         self.assertFalse(hasattr(ui, "zoom_slider"))
@@ -8099,7 +8109,7 @@ class TestSaveAndDiscard(unittest.TestCase):
         ui = self.app.ui
         chords = ui.actionChordEditorMode.toolTip()
         self.assertTrue(chords.startswith("<qt>Chords"))
-        self.assertIn(ui.actionChordEditorMode.shortcut().toString(), chords)
+        self.assertIn(_native_chords_shortcut(ui), chords)
         self.assertIn("<br><br><b>To add a new chord:</b><br>", chords)
         self.assertIn("To delete a chord:", chords)
         self.assertNotIn("Edit Chords", chords)
