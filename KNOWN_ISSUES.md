@@ -3,10 +3,9 @@
 - Desktop: Undo cannot cross a Save. Save drops the draft's undo steps (by design).
 - Desktop tests: under pytest, `softchord_test.py` can exit 139 when Qt tears down after the tests have passed. pytest is not a repo dependency. The direct runner is `python softchord_test.py` from `src/` (it reports the test result and exits before that teardown).
 - Web. Symptom: the songbook ▾ menu does not move focus into the menu when it opens, has no arrow-key navigation, and Escape closes it without returning focus to the songbook button. Not fixed here.
-- Web. Symptom: opening a file whose name is already in My songbooks adds another row with the same name. The check mark shows which copy is open. Not fixed here.
-- Web. Symptom: Ctrl or Cmd+K during IME composition on Lyrics can leave `composing` true. Suspected cause: `selectSegment` does not check or clear `composing`, which the old `startEditing` did before it changed mode.
+- Web. Symptom: opening a file whose name is already in My songbooks adds another row with the same name. The check mark shows which copy is open. Needs the owner: say if opening a file with the same name should replace that row, add a second row (as now, perhaps with a folder or date to tell them apart), or ask.
 - Web. Symptom: when `showModal` is unavailable, leaving a dirty song offers only discard or cancel, and there is no Save. Suspected cause: `askBeforeLeaving` falls back to `window.confirm`, which has only those two answers, and OK runs the leave callback without saving.
-- Web. Symptom: a chord placed past the end of the text in a damaged file is never shown. It used to stay visible until the first edit. Suspected cause: the song is always opened through the normalized draft (`beginDraft` calls `normalizeSong`), so that chord is dropped before the first paint.
+- Web. Symptom: a chord placed past the end of the text in a damaged file is never shown. It used to stay visible until the first edit. Suspected cause: the song is always opened through the normalized draft (`beginDraft` calls `normalizeSong`), so that chord is dropped before the first paint. Needs the owner: say if such a chord should be kept and shown (for example on a space added at the end of its line, as the desktop ChordPro import does) or dropped as now.
 - Web. Symptom: the account menu (the signed-in email) does not move focus into the menu when it opens, has no arrow-key navigation, and Escape closes it without returning focus to the email button. Same gap as the songbook menu. Not fixed here.
 - Web. Symptom: Sign in says "Not available yet" / "Sign-in is coming in a later update." and does not call an API. `softChord_web/config.js` leaves the origin empty because there is no SoftChord domain yet. When a server exists, that origin has to be this page's own address. Needs that origin. Not fixed here.
 
@@ -44,6 +43,9 @@
 
 ## Fixed
 
+- 2026-11-30: Web. Ctrl or Cmd+K during an IME composition on Lyrics left `composing` true and lost the composed letters. `selectSegment` now keeps what was composed as one edit and clears `composing` before it leaves Lyrics. Test: "Ctrl+K during an IME composition keeps the composed text and Lyrics still takes typing".
+- 2026-11-30: Desktop. Importing a ChordPro file that ends with a newline added an empty last line, so every export and re-import grew the song by one blank line. The final newline now ends the last line, as in the text import. Test: `test_import_chordpro_file_newline_does_not_add_a_blank_line`.
+- 2026-11-30: Desktop. A worker's failed `flight.emit` silenced every exception. Only RuntimeError (a deleted Qt object) is silenced now; anything else reaches `threading.excepthook`. The flight is closed and dropped either way. Test: `test_an_unexpected_emit_error_is_not_silenced_but_the_flight_is_dropped`.
 - 2026-11-10: Sign-in HTTP no longer runs on the UI thread. request-link, verify, `/api/me`, logout, logout-all, and the startup refresh run on a worker. The window updates from a signal.
 - 2026-11-10: `src/softchord_test.py` now opens `test_тест_song.txt` from the test file's directory (`__file__`), so the text fixture does not depend on the working directory. The sample songbook path was already resolved from `__file__`.
 - 2026-11-10: `test_renumber_stays_on_the_segment` restores `app.question` after forcing an answer, so the stand-in does not stay on the shared test app.

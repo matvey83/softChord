@@ -1279,6 +1279,13 @@
       (mode === "text" ? editor : sheet).focus({ preventScroll: true });
       return;
     }
+    if (draft.mode === "text" && composing) {
+      // Ctrl/Cmd+K during an IME composition: keep what was composed as one
+      // edit, and stop waiting for a compositionend, which may never reach
+      // this page once the editor is hidden.
+      composing = false;
+      commitEdit("insertCompositionText");
+    }
     var anchor = topLine();
     if (draft.mode === "chords") {
       chordMode.leave();

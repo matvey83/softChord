@@ -504,6 +504,30 @@ test("an IME composition is shown while it is typed and the chords move when it 
   });
 });
 
+test("Ctrl+K during an IME composition keeps the composed text and Lyrics still takes typing", { skip: skip }, function () {
+  return inEditor([HELLO], async function (page) {
+    await startEditing(page);
+    await select(page, 0, 0);
+    await page.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    // Ctrl+K (Chords) while the composition is still open.
+    await page.type("k", 2);
+    assert.equal(await page.eval("document.getElementById('segment-chords').getAttribute('aria-pressed')"), "true");
+    // What was composed is kept as an edit, and the chords followed it.
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+    assert.equal(await page.eval("document.getElementById('edit-actions').hidden"), false);
+    // Back on Lyrics, a typed letter is an edit straight away: the page is
+    // not left waiting for the end of the old composition.
+    await startEditing(page);
+    var length = (await editorValue(page)).length;
+    await select(page, length, length);
+    await page.insertText("z");
+    assert.equal((await sheetText(page)).endsWith("Thirdz"), true);
+    await click(page, "segment-chords");
+    assert.equal((await sheetText(page)).endsWith("Thirdz"), true);
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+  });
+});
+
 // Types one letter at a time at the end of the song, so every letter is an Undo step of its own.
 async function typeLetters(page, count) {
   var length = (await editorValue(page)).length;
