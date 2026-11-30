@@ -543,6 +543,122 @@ struct SongbookSessionTests {
         #expect(FileManager.default.fileExists(atPath: incoming.path))
         #expect(session.current?.url != incoming)
     }
+
+    /// Save on the incoming prompt unpublishes the draft, then the open can
+    /// fail while the song page is still dirty. The draft is put back so a
+    /// second incoming file still asks. A successful open resets and does not
+    /// restore.
+    @Test @MainActor func saveThenAFailedIncomingOpenStillAsks() throws {
+        let demo = try scratchSongbook(named: "zvuki_neba.songbook")
+        let incoming = try scratchSongbook(named: "AirDropped.songbook")
+        let invalid = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notes-\(UUID().uuidString).songbook")
+        try Data("not a database".utf8).write(to: invalid)
+        defer { cleanup(demo); cleanup(incoming); cleanup(invalid) }
+        SongSessionEdits.reset()
+        var session = SongbookSession(demoName: "zvuki_neba", demoURL: demo, songs: nil)
+        defer {
+            Songbook.useBundledDemo()
+            SongSessionEdits.reset()
+        }
+        let songId = try #require(session.songs.first?.id)
+        let source = SongSource(text: "Hello", chords: [])
+        let draft = SongSessionEdits.UnsavedDraft(
+            songId: songId, title: "Alpha",
+            text: "Hello you", chords: [], steps: 0,
+            startText: source.text, startChords: source.chords,
+            source: source)
+        func incomingRequest(_ url: URL) -> SongbookChangeDecision {
+            session.request(.openURL(url), dirty: SongSessionEdits.unsavedDraft != nil)
+        }
+
+        SongSessionEdits.publish(draft, for: songId)
+        #expect(incomingRequest(invalid) == .askToLeave(.openURL(invalid)))
+        let draftToRestore = SongSessionEdits.unsavedDraft
+        #expect(draftToRestore == draft)
+        #expect(SongLeavePrompt.resolvingUnsavedDraft(.save, before: .openURL(invalid))
+            == .openURL(invalid))
+        #expect(SongSessionEdits.unsavedDraft == nil)
+        #expect(SongSessionEdits.copy(for: songId)?.text == "Hello you")
+
+        // Without restoring, the next file would go ahead and drop the page's
+        // edits with no Cancel. The failed open puts the draft back.
+        let invalidFailure = session.openPickedFile(invalid)
+        #expect(invalidFailure != nil)
+        #expect(session.displayName == "zvuki_neba")
+        #expect(incomingRequest(incoming) == .proceed(.openURL(incoming)))
+        SongSessionEdits.restoreUnpublishedDraftAfterFailedOpen(draftToRestore)
+        #expect(SongSessionEdits.unsavedDraft == draft)
+        #expect(incomingRequest(incoming) == .askToLeave(.openURL(incoming)))
+
+        // A later successful open still drops the draft and the session copy.
+        #expect(SongLeavePrompt.resolvingUnsavedDraft(.save, before: .openURL(incoming))
+            == .openURL(incoming))
+        let opened = session.openPickedFile(incoming)
+        #expect(opened == nil)
+        #expect(session.displayName == "AirDropped")
+        #expect(SongSessionEdits.unsavedDraft == nil)
+        #expect(SongSessionEdits.copy(for: songId) == nil)
+        // restore is not called after a successful open.
+        #expect(incomingRequest(incoming) == .proceed(.openURL(incoming)))
+    }
+
+    /// AirDrop and Mail copies in Documents/Inbox are removed after a
+    /// successful open. A file outside that folder, and an Inbox file that
+    /// failed to open, stay.
+    @Test @MainActor func aSuccessfulOpenRemovesTheDocumentsInboxCopy() throws {
+        let demo = try scratchSongbook(named: "zvuki_neba.songbook")
+        let outside = try scratchSongbook(named: "Outside.songbook")
+        let documents = try #require(
+            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
+        let inbox = documents.appendingPathComponent("Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let inboxGood = inbox.appendingPathComponent(
+            "AirDropped-\(UUID().uuidString).songbook")
+        let inboxBad = inbox.appendingPathComponent(
+            "notes-\(UUID().uuidString).songbook")
+        let inboxSibling = documents.appendingPathComponent(
+            "InboxOther-\(UUID().uuidString).songbook")
+        try writeSongbook(at: inboxGood)
+        try Data("not a database".utf8).write(to: inboxBad)
+        try writeSongbook(at: inboxSibling)
+        defer {
+            cleanup(demo)
+            cleanup(outside)
+            try? FileManager.default.removeItem(at: inboxGood)
+            try? FileManager.default.removeItem(at: inboxBad)
+            try? FileManager.default.removeItem(at: inboxSibling)
+        }
+        #expect(SongbookSession.isAppInboxFile(inboxGood))
+        #expect(SongbookSession.isAppInboxFile(inboxBad))
+        #expect(!SongbookSession.isAppInboxFile(outside))
+        #expect(!SongbookSession.isAppInboxFile(inboxSibling))
+        #expect(!SongbookSession.isAppInboxFile(inbox))
+
+        SongSessionEdits.reset()
+        var session = SongbookSession(demoName: "zvuki_neba", demoURL: demo, songs: nil)
+        defer {
+            Songbook.useBundledDemo()
+            SongSessionEdits.reset()
+        }
+
+        let badFailure = session.openPickedFile(inboxBad)
+        #expect(badFailure != nil)
+        #expect(FileManager.default.fileExists(atPath: inboxBad.path))
+        #expect(session.displayName == "zvuki_neba")
+
+        let goodFailure = session.openPickedFile(inboxGood)
+        #expect(goodFailure == nil)
+        #expect(session.displayName == SongbookSession.displayName(
+            fromFileName: inboxGood.lastPathComponent))
+        #expect(!FileManager.default.fileExists(atPath: inboxGood.path))
+        #expect(FileManager.default.fileExists(atPath: inboxSibling.path))
+
+        let outsideFailure = session.openPickedFile(outside)
+        #expect(outsideFailure == nil)
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+        #expect(session.current?.url != outside)
+    }
 }
 
 private func scratchSongbook(named name: String, version: Int = 2) throws -> URL {

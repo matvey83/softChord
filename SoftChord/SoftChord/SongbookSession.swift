@@ -353,6 +353,9 @@ nonisolated struct SongbookSession: Equatable {
             currentId = entry.id
             Songbook.setCurrent(CurrentSongbook(displayName: entry.displayName, url: entry.url))
             SongSessionEdits.reset()
+            // AirDrop and Mail leave a copy in Documents/Inbox. The app
+            // already opened its own temp copy, so the Inbox file can go.
+            Self.removeInboxCopy(at: url)
             return nil
         } catch {
             Self.removeTemporaryFile(dest)
@@ -434,6 +437,34 @@ nonisolated struct SongbookSession: Equatable {
             songs = []
             loadError = String(describing: error)
         }
+    }
+
+    /// A file the system put in this app's Documents/Inbox (AirDrop or Mail).
+    /// The resolved path must be inside that folder, so a file anywhere else
+    /// — including a similarly named folder — is left alone.
+    static func isAppInboxFile(_ url: URL) -> Bool {
+        guard url.isFileURL,
+              let documents = FileManager.default.urls(
+                  for: .documentDirectory, in: .userDomainMask).first
+        else {
+            return false
+        }
+        let inbox = documents
+            .appendingPathComponent("Inbox", isDirectory: true)
+            .resolvingSymlinksInPath()
+        let file = url.resolvingSymlinksInPath()
+        let inboxPath = inbox.path
+        let prefix = inboxPath.hasSuffix("/") ? inboxPath : inboxPath + "/"
+        return file.path.hasPrefix(prefix)
+    }
+
+    /// Remove an Inbox copy after a successful open. Failures and files
+    /// outside Documents/Inbox are left as they are.
+    static func removeInboxCopy(at url: URL) {
+        guard isAppInboxFile(url) else {
+            return
+        }
+        try? FileManager.default.removeItem(at: url)
     }
 
     private static func copyToTemporaryFile(_ url: URL) throws -> URL {

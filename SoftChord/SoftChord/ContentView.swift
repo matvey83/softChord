@@ -152,12 +152,16 @@ struct ContentView: View {
 
     private func resolveIncoming(_ action: SongLeavePrompt.Action, _ pending: PendingLeave) {
         pendingIncoming = nil
+        // Save unpublishes the draft before the open. Keep it so a failed
+        // open can put it back; the page is still dirty and the next
+        // switch or file should still ask.
+        let draftToRestore = action == .save ? SongSessionEdits.unsavedDraft : nil
         guard let change = SongLeavePrompt.resolvingUnsavedDraft(
             action, before: pending.change
         ) else {
             return
         }
-        perform(change)
+        perform(change, restoreDraftIfOpenFails: draftToRestore)
     }
 
     private var incomingLeaveIsPresented: Binding<Bool> {
@@ -183,11 +187,16 @@ struct ContentView: View {
 
     /// Open a file handed to the app. On success the previous songbook's song
     /// page is closed. On failure the current songbook and page stay, and the
-    /// reason is shown over whatever is on screen.
-    private func openIncoming(_ url: URL) {
+    /// reason is shown over whatever is on screen. If Save had unpublished
+    /// the page's draft, that draft is put back so the next switch still asks.
+    private func openIncoming(
+        _ url: URL, restoreDraftIfOpenFails: SongSessionEdits.UnsavedDraft? = nil
+    ) {
         if let failure = session.openPickedFile(url) {
             incomingNoticeTitle = failure.title
             incomingNoticeMessage = failure.message
+            SongSessionEdits.restoreUnpublishedDraftAfterFailedOpen(
+                restoreDraftIfOpenFails)
         } else {
             filter = ""
             path = []
@@ -340,7 +349,10 @@ struct ContentView: View {
             })
     }
 
-    private func perform(_ change: SongbookChangeRequest) {
+    private func perform(
+        _ change: SongbookChangeRequest,
+        restoreDraftIfOpenFails: SongSessionEdits.UnsavedDraft? = nil
+    ) {
         switch change {
         case .switchTo(let id):
             _ = session.activate(id: id)
@@ -348,7 +360,7 @@ struct ContentView: View {
         case .openFile:
             isImporting = true
         case .openURL(let url):
-            openIncoming(url)
+            openIncoming(url, restoreDraftIfOpenFails: restoreDraftIfOpenFails)
         }
     }
 

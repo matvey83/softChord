@@ -262,3 +262,9 @@ The iOS app declares `com.matvey83.softchord.songbook` in `UTExportedTypeDeclara
 `CFBundleDocumentTypes` lists the type with role Viewer and rank Owner. The desktop is an Editor, but the iOS app never writes the file it opens: it reads a read-only temporary copy. `LSSupportsOpeningDocumentsInPlace` is true, so Files hands over the original, security-scoped URL instead of copying it into Documents/Inbox; `SongbookSession.openPickedFile` already starts and stops security-scoped access and copies the file, so a file from `onOpenURL` goes through exactly the picker's path (size and iCloud checks, format check, a failure keeps the current songbook).
 
 `onOpenURL` is on the song list's NavigationStack. A file URL becomes `SongbookChangeRequest.openURL`, which asks Save / Don't Save / Cancel about a published dirty draft like Open from Files…, from an alert on the NavigationStack so it shows over a song page. Cancel keeps the draft and the page. A successful open clears the navigation path. Other URLs (`softchord://`) are still not handled, as before.
+
+### 2026-11-30 — incoming Save then a failed open still asks
+
+If Save is chosen on the incoming leave prompt and the file then fails to open, the song page stays on screen and stays dirty, but Save had unpublished the draft, so the next switch or file would not ask. The unpublished draft is put back on that failure. A test covers Save → failed open → a second incoming file still asks.
+
+After a successful open, a file the system left in the app's Documents/Inbox (AirDrop or Mail) is removed. A file from anywhere else is left alone, as before.
