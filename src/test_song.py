@@ -7995,29 +7995,56 @@ class TestSaveAndDiscard(unittest.TestCase):
         switch = box(ui.actionChordEditorMode)
         finish, chords = box(toolbar.save), box(toolbar.chord_edit)
         widest = toolbar.widestRowWidth()
-        left = flow.contentsMargins().left()
+        margins = flow.contentsMargins()
+        left = margins.left()
+        hint = lambda box: flow.itemAt(flow.indexOf(box)).sizeHint().width()
         modes = ((self.app.chordEditorSelected, "chords"),
                  (self.app.lyricEditorSelected, "text"))
         for start, mode in modes:
             start()
+            # The widths come from the buttons, which depend on the font
+            # (DejaVu Sans on Ubuntu makes the switch about 156 px).
+            # switch_row: the switch and the chord group just fit on a row.
+            switch_row = (left + hint(switch) + flow.spacing() + hint(chords)
+                          + margins.right())
+            self.assertLess(switch_row, widest - 1, mode)
             # One short of the widest segment: the switch starts row 2 even
             # where this segment's buttons would all fit on one row.
-            for width in (widest - 1, 520, 400):
+            for width in (widest - 1, (widest + switch_row) // 2, switch_row):
                 flow.setGeometry(QtCore.QRect(0, 0, width,
                                               flow.heightForWidth(width)))
-                self.assertEqual(switch.geometry().x(), left, (mode, width))
+                where = (mode, width, switch_row)
+                self.assertEqual(switch.geometry().x(), left, where)
                 self.assertGreater(switch.geometry().y(), zoom.geometry().y(),
-                                   (mode, width))
+                                   where)
                 self.assertEqual(chords.geometry().y(),
-                                 switch.geometry().y(), (mode, width))
-            flow.setGeometry(QtCore.QRect(0, 0, 150, flow.heightForWidth(150)))
+                                 switch.geometry().y(), where)
+            # One pixel narrower, the chord group moves whole to the next row.
+            width = switch_row - 1
+            flow.setGeometry(QtCore.QRect(0, 0, width,
+                                          flow.heightForWidth(width)))
+            self.assertEqual(chords.geometry().x(), left, (mode, width))
+            self.assertGreater(chords.geometry().y(), switch.geometry().y(),
+                               (mode, width))
+            # The narrowest the toolbar gets is its widest group (the layout's
+            # minimum width): every group is then on a row of its own, inside
+            # the area, and nothing sticks out.
+            narrow = flow.minimumSize().width()
+            self.assertEqual(narrow, left + max(
+                hint(box) for box in toolbar.findChildren(QtWidgets.QWidget)
+                if box.parentWidget() is toolbar and not box.isHidden()
+                and not box.property("separator")) + margins.right(), mode)
+            flow.setGeometry(QtCore.QRect(0, 0, narrow,
+                                          flow.heightForWidth(narrow)))
             self.assertEqual(switch.geometry().x(), left, mode)
             for w in toolbar.findChildren(QtWidgets.QWidget):
                 if (w.parentWidget() is toolbar and not w.isHidden()
                         and w.geometry().right() >= 0):
-                    self.assertLessEqual(w.geometry().right(), 149, mode)
-            self.assertEqual(flow.heightForWidth(150),
-                             toolbar.heightForWidth(150), mode)
+                    self.assertLessEqual(w.geometry().right(),
+                                         narrow - margins.right() - 1,
+                                         (mode, narrow, w.objectName()))
+            self.assertEqual(flow.heightForWidth(narrow),
+                             toolbar.heightForWidth(narrow), mode)
         self.add_chord_edit()
         flow.setGeometry(QtCore.QRect(0, 0, widest - 1,
                                       flow.heightForWidth(widest - 1)))
