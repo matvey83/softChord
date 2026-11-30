@@ -46,6 +46,7 @@ from softchord_io import (
     _nearest_nonspace,
     _next_free_nonspace,
     assign_chord_anchors,
+    normalize_line_endings,
     text_is_proportionally_spaced,
 )
 from softchord_session import (
@@ -8839,6 +8840,33 @@ class TestSaveAndDiscard(unittest.TestCase):
             self.app.question = original_question
 
 
+class TestNormalizeLineEndings(unittest.TestCase):
+    """normalize_line_endings turns every line end into a single \\n."""
+
+    def test_crcrlf_is_one_line_end(self):
+        self.assertEqual(normalize_line_endings("a\r\r\nb"), "a\nb")
+
+    def test_existing_endings(self):
+        self.assertEqual(normalize_line_endings("a\r\nb"), "a\nb")
+        self.assertEqual(normalize_line_endings("a\rb"), "a\nb")
+        self.assertEqual(normalize_line_endings("a\nb"), "a\nb")
+
+    def test_mixed_endings(self):
+        self.assertEqual(
+            normalize_line_endings("a\r\r\nb\nc\rd\r\ne"), "a\nb\nc\nd\ne")
+
+    def test_trailing_line_end_is_kept(self):
+        self.assertEqual(normalize_line_endings("a\r\r\n"), "a\n")
+        self.assertEqual(normalize_line_endings("a\r\n"), "a\n")
+        self.assertEqual(normalize_line_endings("a\r"), "a\n")
+        self.assertEqual(normalize_line_endings("a\n"), "a\n")
+        self.assertEqual(normalize_line_endings("a"), "a")
+        self.assertEqual(normalize_line_endings(""), "")
+
+    def test_lone_crcr_is_old_mac_blank_line(self):
+        self.assertEqual(normalize_line_endings("a\r\rb"), "a\n\nb")
+
+
 class TestUtf8CopyAndExport(unittest.TestCase):
     """Every copy and export path keeps UTF8_SAMPLE as UTF-8 and reads back."""
 
@@ -9041,6 +9069,48 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         _title, stored, chords = self._last_song()
         self.assertEqual(stored, self.lyrics + "\n")
         self.assertEqual(chords, [(0, "Am"), (7, "C")])
+
+    def test_imported_crcrlf_files_store_no_extra_blank_line(self):
+        # Released v1.1 Windows text exports, and re-exports of songs that
+        # still hold a stored \r, write \r\r\n between every line.
+        path = os.path.join(self.dir, "crcrlf.txt")
+        eol = "\r\r\n"
+        text = eol.join(["Am     C", UTF8_SAMPLE, "G", UTF8_SAMPLE]) + eol
+        with open(path, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        self.app.importTextFiles([path])
+        title, stored, chords = self._last_song()
+        self.assertEqual(title, "crcrlf")
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(
+            chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_imported_crcrlf_chordpro_stores_no_extra_blank_line(self):
+        path = os.path.join(self.dir, "crcrlf.chordpro")
+        eol = "\r\r\n"
+        text = eol.join(["{title:crcrlf}", "[Am]Привет [C]café 🎵",
+                         "[G]" + UTF8_SAMPLE]) + eol
+        with open(path, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        self.app.importFromChordPro(path)
+        title, stored, chords = self._last_song()
+        self.assertEqual(title, "crcrlf")
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(
+            chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_imported_mixed_line_endings_store_no_cr(self):
+        path = os.path.join(self.dir, "mixed.txt")
+        text = ("Am     C\r\r\n" + UTF8_SAMPLE + "\nG\r"
+                + UTF8_SAMPLE + "\r\n")
+        with open(path, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        self.app.importTextFiles([path])
+        title, stored, chords = self._last_song()
+        self.assertEqual(title, "mixed")
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(
+            chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
 
     def test_import_reads_utf8_with_and_without_bom(self):
         for prefix in (b"", b"\xef\xbb\xbf"):

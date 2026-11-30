@@ -1,6 +1,7 @@
 """Songbook files and song import/export."""
 
 import os
+import re
 import shutil
 import sqlite3
 import traceback
@@ -43,13 +44,15 @@ def _normalize_local_path(path):
 
 
 def normalize_line_endings(text):
-    r"""Return text with \r\n and lone \r line ends turned into \n.
+    r"""Return text with \r\n, \r\r\n, and lone \r line ends turned into \n.
 
-    Exports and copies write \r\n, and old Mac files use a lone \r. Songs
-    are stored with \n only, so importing an exported file and exporting it
-    again gives the same bytes (no \r\r\n).
+    A run of \r before \n is one line end (Windows v1.1 text/ChordPro
+    exports, and re-exports of songs that still have a stored \r, write
+    \r\r\n). Exports and copies write \r\n, and old Mac files use a lone
+    \r. Songs are stored with \n only, so importing an exported file and
+    exporting it again gives the same bytes (no \r\r\n).
     """
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\r*\n|\r", "\n", text)
 
 
 def read_import_text_file(filename):

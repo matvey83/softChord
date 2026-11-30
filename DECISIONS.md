@@ -257,6 +257,6 @@ This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and t
 
 ## 2026-11-30 — Imported line ends (PR #21 follow-ups)
 
-- Text and ChordPro import, from files and Paste as New Song, turn `\r\n` and a lone `\r` into `\n` before parsing (`normalize_line_endings` in `softchord_io.py`). Songs are stored with `\n` only, as songs typed in the app are. Chord positions are counted on the stored text, so they stay on the same letters.
+- Text and ChordPro import, from files and Paste as New Song, turn `\r\n`, `\r\r\n`, and a lone `\r` into `\n` before parsing (`normalize_line_endings` in `softchord_io.py`; a run of `\r` before `\n` is one line end). Songs are stored with `\n` only, as songs typed in the app are. Chord positions are counted on the stored text, so they stay on the same letters.
 - An imported song ends with `\n` only when the file (or pasted text) ended with a line end. Exports write none, so export → import → export gives the same bytes, BOM included, on every OS; a file that ends with `\r\n` exports back with it, as before. ChordPro import now drops the empty line after a final line end, as text import already did.
 - Songs already stored with a `\r` are left as they are; nothing rewrites existing songbooks.
