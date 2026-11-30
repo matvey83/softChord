@@ -2928,15 +2928,23 @@ class TestMoreAppOperations(unittest.TestCase):
 
     # --- Songbook file operations (dialogs heavily mocked) ---
     def test_new_songbook_creates_tables(self):
-        # Mock the save dialog to return a fake path
+        # The save dialog answers a new file in a temp folder ("/tmp" is
+        # not a folder on Windows).
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.addCleanup(self.app.setCurrentSongbook, None)
+        path = os.path.join(folder, "test_new.songbook")
         original_get_save = QtWidgets.QFileDialog.getSaveFileName
         QtWidgets.QFileDialog.getSaveFileName = staticmethod(
-            lambda *a, **k: ("/tmp/test_new.songbook", ""))
+            lambda *a, **k: (path, ""))
 
         try:
             self.app.newSongbook()
             # After newSongbook, curs should be set and tables should exist
             self.assertIsNotNone(self.app.curs)
+            self.assertEqual(os.path.abspath(
+                self.app.current_songbook_filename), os.path.abspath(path))
+            self.assertTrue(os.path.isfile(path))
             tables = [
                 row[0] for row in self.app.curs.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")
@@ -4291,7 +4299,8 @@ class TestLinuxFileAssociation(unittest.TestCase):
         self.assertIn('Exec="/a\\\\$b\\\\"c\\\\\\\\d%%e" %f', odd)
 
     def test_mime_type_is_the_one_the_other_apps_use(self):
-        with open(os.path.join(self.data, "softchord-mime.xml")) as f:
+        with open(os.path.join(self.data, "softchord-mime.xml"),
+                  encoding="utf-8") as f:
             xml = f.read()
         self.assertIn('<mime-type type="application/x-softchord-songbook">',
                       xml)
@@ -4308,8 +4317,16 @@ class TestLinuxFileAssociation(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(config, "mimeapps.list")))
         desktop = os.path.join(self.tmp, "applications",
                                softchord.LINUX_DESKTOP_ID)
-        with open(desktop) as f:
-            self.assertIn('Exec="/opt/softChord.AppImage" %f', f.read())
+        # Exec gets the absolute path: "/opt/softChord.AppImage" on Linux
+        # and macOS, D:\opt\softChord.AppImage when the tests run on
+        # Windows. Each backslash is written as four (the Desktop Entry
+        # quoting rule, then the string rule).
+        exec_path = os.path.abspath("/opt/softChord.AppImage")
+        if os.sep == "/":
+            self.assertEqual(exec_path, "/opt/softChord.AppImage")
+        with open(desktop, encoding="utf-8") as f:
+            self.assertIn('Exec="%s" %%f' % exec_path.replace("\\", "\\" * 4),
+                          f.read())
         for path in (("mime", "packages", "softchord.xml"),
                      ("icons", "hicolor", "256x256", "apps", "softchord.png")):
             self.assertTrue(os.path.isfile(os.path.join(self.tmp, *path)))
