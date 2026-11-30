@@ -394,10 +394,15 @@ class AccountController(QtCore.QObject):
     """
 
     settled = QtCore.pyqtSignal()
+    # Type name of an unexpected emit error, shown on the GUI thread.
+    worker_error = QtCore.pyqtSignal(str)
 
     def __init__(self, session, settings=None, transport=None, env=None,
                  verifier_factory=None):
         super().__init__()
+        self.worker_error.connect(
+            self._show_worker_error,
+            QtCore.Qt.ConnectionType.QueuedConnection)
         self.session = session
         self.settings = settings or default_account_settings()
         self.transport = transport or urllib_transport
@@ -741,6 +746,14 @@ class AccountController(QtCore.QObject):
         self._clear_verifier()
         self.settings.sync()
 
+    @QtCore.pyqtSlot(str)
+    def _show_worker_error(self, type_name):
+        """Show an emit bug on the GUI thread. The text is the type only."""
+        QtWidgets.QMessageBox.critical(
+            None,
+            "SoftChord error",
+            "An unexpected error occurred:\n\n%s" % type_name)
+
     def _start(self, work, done, dialog=False):
         """Run work on a pool thread. done runs on the GUI thread, then settled.
 
@@ -794,9 +807,15 @@ class AccountController(QtCore.QObject):
             except RuntimeError as exc:
                 # The signals object was already deleted (PyQt raises
                 # RuntimeError for a deleted C++ object). Only that is
-                # expected here and silenced. Anything else is a bug: it
-                # still reaches threading.excepthook, after the cleanup below.
+                # expected here and silenced.
                 _log_failure(exc)
+            except Exception as exc:
+                # A bug in emit. Log the type only: the message and a
+                # traceback can carry the Authorization header. Do not
+                # re-raise, or threading.excepthook would print both and
+                # would open a dialog on this worker thread.
+                _log_failure(exc)
+                self.worker_error.emit(type(exc).__name__)
             finally:
                 if not emitted:
                     # Nothing was queued, so on_finished will not run and

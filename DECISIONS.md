@@ -247,3 +247,7 @@ Pasted and opened `https` or `http` links must match `SoftChordAPIOrigin` and th
 ### 2026-11-10 — Not built on this machine
 
 This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and the contract fixture sit in synchronized Xcode folders (app target and SoftChordTests). `Info.plist` is excluded from that folder's resource membership and referenced as `INFOPLIST_FILE` so it merges with the generated plist.
+
+### 2026-11-30 — An unexpected emit error is logged by type and shown on the GUI thread
+
+A sign-in worker used to catch every `Exception` from `flight.emit` and swallow it. Only `RuntimeError` (PyQt's deleted C++ object) is expected and silenced. Any other exception is a bug: `_log_failure` writes the exception type only, because the message and a traceback can carry the Authorization header. The worker does not re-raise, so `threading.excepthook` does not print a traceback and does not open a `QMessageBox` on the worker thread (Qt widgets must be created on the GUI thread). A dialog with the type name is posted to the GUI thread through a queued `worker_error` signal instead. The flight is still closed and dropped.

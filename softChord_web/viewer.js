@@ -2274,6 +2274,7 @@
     // open, which is when this page can receive the key. On the song list
     // they are left to the browser.
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+        !event.isComposing && event.keyCode !== 229 &&
         !notice.open && !leaveDialog.open && !chordEntryOpen() && !songView.hidden && openId != null) {
       if (key === "k" || key === "K") {
         event.preventDefault();
