@@ -16,6 +16,15 @@ import tempfile
 import threading
 import time
 
+# Offscreen Qt on Windows (the CI test platform) loads fonts only from
+# QT_QPA_FONTDIR, by default <Qt>/lib/fonts, which the PyQt6 wheel does not
+# ship. With no fonts every character is drawn as a box of the same width, so
+# chord placement and toolbar widths are measured wrong. Use the system fonts.
+# The native Windows platform lists the installed fonts and ignores this.
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
+
 import softchord
 
 from PyQt6 import QtCore, QtGui, QtWidgets

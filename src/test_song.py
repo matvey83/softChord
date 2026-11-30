@@ -24,6 +24,15 @@ import sys
 import tempfile
 import random
 
+# Offscreen Qt on Windows (the CI test platform) loads fonts only from
+# QT_QPA_FONTDIR, by default <Qt>/lib/fonts, which the PyQt6 wheel does not
+# ship. With no fonts every character is drawn as a box of the same width, so
+# chord placement and toolbar widths are measured wrong. Use the system fonts.
+# The native Windows platform lists the installed fonts and ignores this.
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
+
 from PyQt6 import QtCore, QtGui, QtWidgets, QtPrintSupport
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
@@ -5744,6 +5753,18 @@ class TestChordOverLyricPlacement(unittest.TestCase):
         self.assertIs(song.session, self.app.session)
         self.assertNotIsInstance(song.session, QtWidgets.QApplication)
         self.assertIs(self.app.editor.app, self.app.session)
+
+    def test_text_is_measured_with_real_fonts(self):
+        # Proportional detection and chord placement measure the lyric
+        # font. With no fonts loaded (offscreen Qt on Windows without
+        # QT_QPA_FONTDIR) every glyph is a box of one width, a space as wide
+        # as a letter, and the tests below fail on wrong columns instead.
+        self.assertTrue(QtGui.QFontDatabase.families(),
+                        "Qt found no fonts; set QT_QPA_FONTDIR")
+        metrics = self.app.lyrics_font_metrics
+        self.assertLess(metrics.horizontalAdvance(" "),
+                        metrics.horizontalAdvance("Ш"),
+                        "the lyric font has one width for every character")
 
     def test_kosari_is_proportional_and_chords_sit_on_words(self):
         lines, proportional = self._parse(KOSARI_TEXT)
