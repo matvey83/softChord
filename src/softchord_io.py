@@ -652,7 +652,14 @@ class SongbookIO:
         tmp_warnings = []
         song_lines = []
 
-        for line in song_text.split('\n'):
+        lines = song_text.split('\n')
+        # The file's final newline ends its last line; it is not an empty
+        # line after it (as in importSongFromText). A "\r" left by a CRLF
+        # file is removed by rstrip below.
+        if lines and lines[-1] == "":
+            lines.pop(-1)
+
+        for line in lines:
             line = line.rstrip()  # Remove the EOL character(s)
 
             if line.startswith('#'):
