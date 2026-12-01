@@ -16,6 +16,15 @@ import tempfile
 import threading
 import time
 
+# Offscreen Qt on Windows (the CI test platform) loads fonts only from
+# QT_QPA_FONTDIR, by default <Qt>/lib/fonts, which the PyQt6 wheel does not
+# ship. With no fonts every character is drawn as a box of the same width, so
+# chord placement and toolbar widths are measured wrong. Use the system fonts.
+# The native Windows platform lists the installed fonts and ignores this.
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
+
 import softchord
 
 from PyQt6 import QtCore, QtGui, QtWidgets
@@ -498,10 +507,11 @@ class SoftChordEditorTest(unittest.TestCase):
              "Opening shared links is coming in a later update."),
         ]
         shown = []
+        box_title = self._spy_message_box_titles()
 
         def exec_(box):
             shown.append((
-                box.windowTitle(),
+                box_title(box),
                 box.text(),
                 box.standardButtons(),
                 len(box.buttons()),
@@ -794,6 +804,25 @@ class SoftChordEditorTest(unittest.TestCase):
         with open(path, encoding="utf-8") as handle:
             return json.load(handle)
 
+    def _spy_message_box_titles(self):
+        """Return box -> the title the app asked for.
+
+        On macOS QMessageBox.setWindowTitle does nothing (Apple's alert
+        guidelines), so windowTitle() is always empty there. Record what was
+        asked for instead, so the title is checked on every platform.
+        """
+        original = QtWidgets.QMessageBox.setWindowTitle
+        requested = {}
+
+        def set_window_title(box, title):
+            requested[id(box)] = title
+            original(box, title)
+
+        QtWidgets.QMessageBox.setWindowTitle = set_window_title
+        self.addCleanup(setattr, QtWidgets.QMessageBox, "setWindowTitle",
+                        original)
+        return lambda box: requested.get(id(box), box.windowTitle())
+
     def _swap_account(self, transport, origin=None, verifier=None,
                       setting_origin=None):
         """Point the live Account menu at a temp Ini file and a mock transport."""
@@ -867,9 +896,10 @@ class SoftChordEditorTest(unittest.TestCase):
 
         self._swap_account(boom, origin=None, setting_origin=None)
         shown = []
+        box_title = self._spy_message_box_titles()
 
         def exec_(box):
-            shown.append((box.windowTitle(), box.text()))
+            shown.append((box_title(box), box.text()))
             return QtWidgets.QMessageBox.StandardButton.Ok
 
         original = QtWidgets.QMessageBox.exec
@@ -1513,10 +1543,11 @@ class SoftChordEditorTest(unittest.TestCase):
         account.settings.setValue("auth/sessionToken", token)
         account.show_signed_in("singer@example.com")
         shown = []
+        box_title = self._spy_message_box_titles()
         original = QtWidgets.QMessageBox.exec
 
         def exec_(box):
-            shown.append((box.windowTitle(), box.text()))
+            shown.append((box_title(box), box.text()))
             return QtWidgets.QMessageBox.StandardButton.Ok
 
         QtWidgets.QMessageBox.exec = exec_
