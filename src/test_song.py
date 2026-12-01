@@ -3259,6 +3259,18 @@ class TestMoreAppOperations(unittest.TestCase):
             ("nonl", 0, "Am"), ("nonl", 7, "C"),
         ])
 
+    def test_import_spaces_only_last_line_without_a_final_newline(self):
+        # A spaces-only last line and no final newline. Text import keeps
+        # those spaces and adds no trailing \n. ChordPro rstrip turns the
+        # spaces into a blank line, and the no-final-newline rule then
+        # stores "Hi\n" (not "Hi\n\n", which #23 had pinned).
+        self._open_empty_temp_songbook()
+        self.app.importSongFromChordProText("{title:SpacesCP}\n[C]Hi\n   ")
+        self.app.importSongFromText("Hi\n   ", "SpacesTxt")
+        texts = dict(self.app.curs.execute("SELECT title, text FROM songs"))
+        self.assertEqual(texts["SpacesCP"], "Hi\n")
+        self.assertEqual(texts["SpacesTxt"], "Hi\n   ")
+
     def test_import_chordpro_stores_non_numeric_subtitle(self):
         self._open_empty_temp_songbook()
         self.app.importSongFromChordProText(
