@@ -46,6 +46,7 @@ from softchord_io import (
     _nearest_nonspace,
     _next_free_nonspace,
     assign_chord_anchors,
+    normalize_line_endings,
     text_is_proportionally_spaced,
 )
 from softchord_session import (
@@ -3205,6 +3206,70 @@ class TestMoreAppOperations(unittest.TestCase):
                 "SELECT chord FROM song_chord_link ORDER BY character_num")
         ]
         self.assertEqual(chords, ["C", "G"])
+
+    def test_import_chordpro_keeps_a_real_trailing_blank_line(self):
+        # 179dca3 cases, adapted to this branch's import: a real trailing
+        # blank line is kept; CRLF and \r\r\n are one line end each, so
+        # they do not add an extra blank line. A file with no final newline
+        # is pinned in test_import_without_a_final_newline_keeps_the_text_exactly.
+        self._open_empty_temp_songbook()
+        self.app.importSongFromChordProText(
+            "{title:CRLF}\r\n[C]Hi [G]there\r\n")
+        self.app.importSongFromChordProText(
+            "{title:CRCRLF}\r\r\n[C]Hi [G]there\r\r\n")
+        self.app.importSongFromChordProText(
+            "{title:Blank}\n[C]Hi [G]there\n\n")
+        texts = dict(self.app.curs.execute("SELECT title, text FROM songs"))
+        self.assertEqual(texts["CRLF"], "Hi there\n")
+        self.assertEqual(texts["CRCRLF"], "Hi there\n")
+        self.assertEqual(texts["Blank"], "Hi there\n\n")
+        chords = [
+            row[0] for row in self.app.curs.execute(
+                "SELECT l.chord FROM song_chord_link l JOIN songs s"
+                " ON s.id = l.song_id WHERE s.title = 'Blank'"
+                " ORDER BY l.character_num")
+        ]
+        self.assertEqual(chords, ["C", "G"])
+
+    def test_import_without_a_final_newline_keeps_the_text_exactly(self):
+        # Lead decision, 10:08 PM ET Nov 30, after the owner skipped the
+        # question: if an imported file has no final newline, keep the
+        # text exactly as in the file (do not add a trailing \n).
+        td = self._open_empty_temp_songbook()
+        chordpro_path = os.path.join(td, "nonl.chordpro")
+        text_path = os.path.join(td, "nonl.txt")
+        with open(chordpro_path, "wb") as fh:
+            fh.write(b"{title:NoNL}\n[C]Hi [G]there")
+        with open(text_path, "wb") as fh:
+            fh.write(b"Am     C\nHi there")
+        self.app.importFromChordPro(chordpro_path)
+        self.app.importTextFiles([text_path])
+        texts = dict(self.app.curs.execute("SELECT title, text FROM songs"))
+        self.assertEqual(texts["NoNL"], "Hi there")
+        self.assertEqual(texts["nonl"], "Hi there")
+        chords = [
+            (title, character_num, chord)
+            for title, character_num, chord in self.app.curs.execute(
+                "SELECT s.title, l.character_num, l.chord"
+                " FROM song_chord_link l JOIN songs s ON s.id = l.song_id"
+                " ORDER BY s.title, l.character_num")
+        ]
+        self.assertEqual(chords, [
+            ("NoNL", 0, "C"), ("NoNL", 3, "G"),
+            ("nonl", 0, "Am"), ("nonl", 7, "C"),
+        ])
+
+    def test_import_spaces_only_last_line_without_a_final_newline(self):
+        # A spaces-only last line and no final newline. Text import keeps
+        # those spaces and adds no trailing \n. ChordPro rstrip turns the
+        # spaces into a blank line, and the no-final-newline rule then
+        # stores "Hi\n" (not "Hi\n\n", which #23 had pinned).
+        self._open_empty_temp_songbook()
+        self.app.importSongFromChordProText("{title:SpacesCP}\n[C]Hi\n   ")
+        self.app.importSongFromText("Hi\n   ", "SpacesTxt")
+        texts = dict(self.app.curs.execute("SELECT title, text FROM songs"))
+        self.assertEqual(texts["SpacesCP"], "Hi\n")
+        self.assertEqual(texts["SpacesTxt"], "Hi\n   ")
 
     def test_import_chordpro_stores_non_numeric_subtitle(self):
         self._open_empty_temp_songbook()
@@ -8839,6 +8904,33 @@ class TestSaveAndDiscard(unittest.TestCase):
             self.app.question = original_question
 
 
+class TestNormalizeLineEndings(unittest.TestCase):
+    """normalize_line_endings turns every line end into a single \\n."""
+
+    def test_crcrlf_is_one_line_end(self):
+        self.assertEqual(normalize_line_endings("a\r\r\nb"), "a\nb")
+
+    def test_existing_endings(self):
+        self.assertEqual(normalize_line_endings("a\r\nb"), "a\nb")
+        self.assertEqual(normalize_line_endings("a\rb"), "a\nb")
+        self.assertEqual(normalize_line_endings("a\nb"), "a\nb")
+
+    def test_mixed_endings(self):
+        self.assertEqual(
+            normalize_line_endings("a\r\r\nb\nc\rd\r\ne"), "a\nb\nc\nd\ne")
+
+    def test_trailing_line_end_is_kept(self):
+        self.assertEqual(normalize_line_endings("a\r\r\n"), "a\n")
+        self.assertEqual(normalize_line_endings("a\r\n"), "a\n")
+        self.assertEqual(normalize_line_endings("a\r"), "a\n")
+        self.assertEqual(normalize_line_endings("a\n"), "a\n")
+        self.assertEqual(normalize_line_endings("a"), "a")
+        self.assertEqual(normalize_line_endings(""), "")
+
+    def test_lone_crcr_is_old_mac_blank_line(self):
+        self.assertEqual(normalize_line_endings("a\r\rb"), "a\n\nb")
+
+
 class TestUtf8CopyAndExport(unittest.TestCase):
     """Every copy and export path keeps UTF8_SAMPLE as UTF-8 and reads back."""
 
@@ -8880,9 +8972,9 @@ class TestUtf8CopyAndExport(unittest.TestCase):
     def _last_song(self):
         """(title, text, [(character_num, chord)]) of the newest song.
 
-        Line ends are compared as \\n: copies and exports use \\r\\n, and
-        importing them keeps a \\r and adds a last \\n. That is not about
-        the encoding, which is what these tests check.
+        Copies and exports use \\r\\n. Importing them stores \\n only (no
+        \\r), with a last \\n only when the input ended with a line end, so
+        the text is returned as stored and compared exactly.
         """
         song_id, title, text = self.app.curs.execute(
             "SELECT id, title, text FROM songs ORDER BY id DESC LIMIT 1"
@@ -8890,7 +8982,8 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         chords = self.app.curs.execute(
             "SELECT character_num, chord FROM song_chord_link "
             "WHERE song_id = ? ORDER BY character_num", (song_id, )).fetchall()
-        return title, text.replace("\r\n", "\n").rstrip("\n"), chords
+        self.assertNotIn("\r", text)
+        return title, text, chords
 
     # The exact copy and export text, the same on every OS. "Am     C" puts
     # C over the c of café.
@@ -8965,6 +9058,124 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         self.assertEqual(self._last_song(),
                          (UTF8_SAMPLE, self.lyrics, [(0, "Am"), (7, "C")]))
 
+    def _export_import_export(self, export, import_, suffix):
+        first = os.path.join(self.dir, "first" + suffix)
+        second = os.path.join(self.dir, "second" + suffix)
+        export(first)
+        import_(first)
+        # The import selects the new song, so the next export is that song.
+        self.assertNotEqual(self.app.current_song.id, 0)
+        export(second)
+        with open(first, "rb") as fh:
+            first_bytes = fh.read()
+        with open(second, "rb") as fh:
+            second_bytes = fh.read()
+        return first_bytes, second_bytes
+
+    def test_text_export_import_export_is_byte_identical(self):
+        first, second = self._export_import_export(
+            self.app.exportToText, lambda path: self.app.importTextFiles([path]),
+            ".txt")
+        self.assertEqual(first, b"\xef\xbb\xbf" + b"Am     C\r\n"
+                         + self.SAMPLE_UTF8 + b"\r\n" + self.SAMPLE_UTF8)
+        self.assertEqual(second, first)
+        self.assertNotIn(b"\r\r", second)
+
+    def test_chordpro_export_import_export_is_byte_identical(self):
+        first, second = self._export_import_export(
+            self.app.exportToChordPro, self.app.importFromChordPro, ".chordpro")
+        self.assertTrue(first.startswith(b"\xef\xbb\xbf"))
+        self.assertIn(b"\r\n", first)
+        self.assertEqual(second, first)
+        self.assertNotIn(b"\r\r", second)
+
+    def test_imported_crlf_and_cr_files_store_no_cr(self):
+        second_line = "G"
+        for name, eol in (("crlf", "\r\n"), ("cr", "\r"), ("lf", "\n")):
+            with self.subTest(line_end=name):
+                path = os.path.join(self.dir, name + ".txt")
+                text = eol.join(["Am     C", UTF8_SAMPLE, second_line,
+                                 UTF8_SAMPLE]) + eol
+                with open(path, "wb") as fh:
+                    fh.write(text.encode("utf-8"))
+                self.app.importTextFiles([path])
+                title, stored, chords = self._last_song()
+                self.assertEqual(title, name)
+                # The file ends with a line end, so the stored text does too
+                # (as \n); an export, which has none, comes back without.
+                self.assertEqual(stored, self.lyrics + "\n")
+                # The chord over the second lyric line keeps its letter: the
+                # first line plus one \n, with no \r counted.
+                self.assertEqual(
+                    chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_imported_crlf_chordpro_stores_no_cr(self):
+        for name, eol in (("crlf", "\r\n"), ("cr", "\r")):
+            with self.subTest(line_end=name):
+                path = os.path.join(self.dir, name + ".chordpro")
+                text = eol.join(["{title:%s}" % name, "[Am]Привет [C]café 🎵",
+                                 "[G]" + UTF8_SAMPLE]) + eol
+                with open(path, "wb") as fh:
+                    fh.write(text.encode("utf-8"))
+                self.app.importFromChordPro(path)
+                title, stored, chords = self._last_song()
+                self.assertEqual(title, name)
+                # The file ends with a line end, so the stored text does too
+                # (as \n); an export, which has none, comes back without.
+                self.assertEqual(stored, self.lyrics + "\n")
+                self.assertEqual(
+                    chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_pasted_crlf_text_stores_no_cr(self):
+        QtWidgets.QApplication.clipboard().setText(
+            "Am     C\r\n" + UTF8_SAMPLE + "\r" + UTF8_SAMPLE + "\r\n")
+        self.app.pasteAsNewSong()
+        _title, stored, chords = self._last_song()
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(chords, [(0, "Am"), (7, "C")])
+
+    def test_imported_crcrlf_files_store_no_extra_blank_line(self):
+        # Released v1.1 Windows text exports, and re-exports of songs that
+        # still hold a stored \r, write \r\r\n between every line.
+        path = os.path.join(self.dir, "crcrlf.txt")
+        eol = "\r\r\n"
+        text = eol.join(["Am     C", UTF8_SAMPLE, "G", UTF8_SAMPLE]) + eol
+        with open(path, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        self.app.importTextFiles([path])
+        title, stored, chords = self._last_song()
+        self.assertEqual(title, "crcrlf")
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(
+            chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_imported_crcrlf_chordpro_stores_no_extra_blank_line(self):
+        path = os.path.join(self.dir, "crcrlf.chordpro")
+        eol = "\r\r\n"
+        text = eol.join(["{title:crcrlf}", "[Am]Привет [C]café 🎵",
+                         "[G]" + UTF8_SAMPLE]) + eol
+        with open(path, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        self.app.importFromChordPro(path)
+        title, stored, chords = self._last_song()
+        self.assertEqual(title, "crcrlf")
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(
+            chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
+    def test_imported_mixed_line_endings_store_no_cr(self):
+        path = os.path.join(self.dir, "mixed.txt")
+        text = ("Am     C\r\r\n" + UTF8_SAMPLE + "\nG\r"
+                + UTF8_SAMPLE + "\r\n")
+        with open(path, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        self.app.importTextFiles([path])
+        title, stored, chords = self._last_song()
+        self.assertEqual(title, "mixed")
+        self.assertEqual(stored, self.lyrics + "\n")
+        self.assertEqual(
+            chords, [(0, "Am"), (7, "C"), (len(UTF8_SAMPLE) + 1, "G")])
+
     def test_import_reads_utf8_with_and_without_bom(self):
         for prefix in (b"", b"\xef\xbb\xbf"):
             path = os.path.join(self.dir, "in.txt")
@@ -8990,23 +9201,29 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         self.assertEqual(raw, self.lyrics.encode("utf-8"))
 
     def _pdf_text(self, path):
+        """(page count, all extracted text) of the PDF at path."""
         from PyQt6.QtPdf import QPdfDocument
         doc = QPdfDocument(None)
         self.assertEqual(doc.load(path), QPdfDocument.Error.None_)
         try:
-            return "".join(doc.getAllText(page).text()
-                           for page in range(doc.pageCount()))
+            pages = doc.pageCount()
+            return pages, "".join(doc.getAllText(page).text()
+                                  for page in range(pages))
         finally:
             doc.close()
 
     def _assert_pdf_has_text(self, path, expected):
-        # On Windows CI, QtPdf's getAllText returns "" for these PDFs, so
-        # there is nothing to check. Skip only then; any non-empty text that
-        # lacks `expected` still fails on every platform.
-        text = self._pdf_text(path)
+        # On Windows CI, QtPdf's getAllText returns "" for these PDFs; the
+        # cause is not determined (the PDF may have no text layer). Skip only
+        # then, and only for a PDF that has at least one page, so an empty
+        # PDF still fails. Any non-empty text that lacks `expected` still
+        # fails on every platform.
+        pages, text = self._pdf_text(path)
+        self.assertGreaterEqual(pages, 1)
         if sys.platform == "win32" and text == "":
-            self.skipTest("QtPdf extracts no text from PDFs on Windows; "
-                          "PDF Unicode text is verified on Linux/macOS only")
+            self.skipTest("QtPdf getAllText returns no text on Windows "
+                          "(cause not determined); PDF Unicode text is "
+                          "checked only where it extracts text (Linux CI)")
         self.assertIn(expected, text)
 
     # The emoji is not checked in PDFs: it is drawn from a color bitmap font

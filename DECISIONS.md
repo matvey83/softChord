@@ -254,3 +254,11 @@ This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and t
 - Both exports open with `newline=''`. The text already has `\r\n` (`getAsText`, and ChordPro adds it), so the default newline would write `\r\r\n` on Windows. The bytes are now the same on every OS, and the tests compare them exactly.
 - The legacy text import's fallback order (utf-8-sig, cp1250, cp1252, latin-1) is unchanged. Its cp1251 limit is in `KNOWN_ISSUES.md`.
 - `src/test_utf8_guards.py` scans the source instead of running every path. It runs inside `python test_song.py`. Its blind spots are listed in `KNOWN_ISSUES.md`. A real exception goes in an allowlist with the file, the exact snippet and the reason.
+
+## 2026-11-30 — Imported line ends (PR #21 follow-ups)
+
+- Text and ChordPro import, from files and Paste as New Song, turn `\r\n`, `\r\r\n`, and a lone `\r` into `\n` before parsing (`normalize_line_endings` in `softchord_io.py`; a run of `\r` before `\n` is one line end). Songs are stored with `\n` only, as songs typed in the app are. Chord positions are counted on the stored text, so they stay on the same letters.
+- An imported song ends with `\n` only when the file (or pasted text) ended with a line end. Exports write none, so export → import → export gives the same bytes, BOM included, on every OS; a file that ends with `\r\n` exports back with it, as before. ChordPro import now drops the empty line after a final line end, as text import already did.
+- If an imported file has no final newline, the stored text is kept exactly as in the file (no trailing `\n` is added). Lead decision, 10:08 PM ET Nov 30, after the owner skipped the question.
+- ChordPro import is an exception to that as-is rule: a trailing whitespace-only line is stripped (long-standing; those lines carry no content). Lead decision, 10:15 PM ET Nov 30.
+- Songs already stored with a `\r` are left as they are; nothing rewrites existing songbooks.
