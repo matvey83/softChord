@@ -248,6 +248,13 @@ Pasted and opened `https` or `http` links must match `SoftChordAPIOrigin` and th
 
 This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and the contract fixture sit in synchronized Xcode folders (app target and SoftChordTests). `Info.plist` is excluded from that folder's resource membership and referenced as `INFOPLIST_FILE` so it merges with the generated plist.
 
+## 2026-11-26 — UTF-8 text (PR #21)
+
+- Exports keep the UTF-8 BOM (`utf-8-sig`), as before, so Windows Notepad opens them as UTF-8. Reads accept a file with or without one.
+- Both exports open with `newline=''`. The text already has `\r\n` (`getAsText`, and ChordPro adds it), so the default newline would write `\r\r\n` on Windows. The bytes are now the same on every OS, and the tests compare them exactly.
+- The legacy text import's fallback order (utf-8-sig, cp1250, cp1252, latin-1) is unchanged. Its cp1251 limit is in `KNOWN_ISSUES.md`.
+- `src/test_utf8_guards.py` scans the source instead of running every path. It runs inside `python test_song.py`. Its blind spots are listed in `KNOWN_ISSUES.md`. A real exception goes in an allowlist with the file, the exact snippet and the reason.
+
 ### 2026-11-30 — An unexpected emit error is logged by type and shown on the GUI thread
 
 A sign-in worker used to catch every `Exception` from `flight.emit` and swallow it. Only `RuntimeError` (PyQt's deleted C++ object) is expected and silenced. Any other exception is a bug: `_log_failure` writes the exception type only, because the message and a traceback can carry the Authorization header. The worker does not re-raise, so `threading.excepthook` does not print a traceback and does not open a `QMessageBox` on the worker thread (Qt widgets must be created on the GUI thread). A dialog with the type name is posted to the GUI thread through a queued `worker_error` signal instead. The flight is still closed and dropped.
