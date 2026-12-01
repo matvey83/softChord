@@ -3193,14 +3193,6 @@ class TestMoreAppOperations(unittest.TestCase):
         ]
         self.assertEqual(chords, ["C", "G"])
 
-    def test_import_chordpro_spaces_only_last_line_is_a_blank_line(self):
-        self._open_empty_temp_songbook()
-        self.app.importSongFromChordProText("{title:E}\n[C]Hi\n   ")
-        title, text = self.app.curs.execute(
-            "SELECT title, text FROM songs").fetchone()
-        self.assertEqual(title, "E")
-        self.assertEqual(text, "Hi\n\n")
-
     def test_import_chordpro_title_only_or_empty_file_can_be_opened(self):
         # Do not pin the stored text for a file with no final newline;
         # the owner is deciding that rule. These files must still import

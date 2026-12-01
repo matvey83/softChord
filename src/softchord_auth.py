@@ -815,7 +815,13 @@ class AccountController(QtCore.QObject):
                 # re-raise, or threading.excepthook would print both and
                 # would open a dialog on this worker thread.
                 _log_failure(exc)
-                self.worker_error.emit(type(exc).__name__)
+                try:
+                    self.worker_error.emit(type(exc).__name__)
+                except RuntimeError:
+                    # The controller may already be gone at shutdown.
+                    # Do not log: the message could include the original
+                    # exception, which is the leak this path is meant to close.
+                    pass
             finally:
                 if not emitted:
                     # Nothing was queued, so on_finished will not run and
