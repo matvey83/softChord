@@ -363,6 +363,20 @@ nonisolated struct SongbookSession: Equatable {
         }
     }
 
+    /// Open a file handed to the app. On failure, put back a draft that Save
+    /// had unpublished so the next switch or file still asks. ContentView
+    /// and the tests both call this.
+    mutating func openIncomingFile(
+        _ url: URL, restoreDraftIfOpenFails: SongSessionEdits.UnsavedDraft? = nil
+    ) -> SongbookOpenFailure? {
+        if let failure = openPickedFile(url) {
+            SongSessionEdits.restoreUnpublishedDraftAfterFailedOpen(
+                restoreDraftIfOpenFails)
+            return failure
+        }
+        return nil
+    }
+
     /// Inspect a file before it is copied. Tests pass size and iCloud status
     /// so those cases do not need a 50 MB file or a real iCloud item.
     static func preflightFailure(
@@ -459,12 +473,14 @@ nonisolated struct SongbookSession: Equatable {
     }
 
     /// Remove an Inbox copy after a successful open. Failures and files
-    /// outside Documents/Inbox are left as they are.
+    /// outside Documents/Inbox are left as they are. The resolved URL is
+    /// deleted, so a symlink pointing at an Inbox file removes the Inbox
+    /// target, not the original entry.
     static func removeInboxCopy(at url: URL) {
         guard isAppInboxFile(url) else {
             return
         }
-        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: url.resolvingSymlinksInPath())
     }
 
     private static func copyToTemporaryFile(_ url: URL) throws -> URL {

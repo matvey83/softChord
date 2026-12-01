@@ -582,24 +582,25 @@ struct SongbookSessionTests {
         #expect(SongSessionEdits.copy(for: songId)?.text == "Hello you")
 
         // Without restoring, the next file would go ahead and drop the page's
-        // edits with no Cancel. The failed open puts the draft back.
-        let invalidFailure = session.openPickedFile(invalid)
+        // edits with no Cancel. openIncomingFile puts the draft back on
+        // failure, the same path ContentView uses.
+        let invalidFailure = session.openIncomingFile(
+            invalid, restoreDraftIfOpenFails: draftToRestore)
         #expect(invalidFailure != nil)
         #expect(session.displayName == "zvuki_neba")
-        #expect(incomingRequest(incoming) == .proceed(.openURL(incoming)))
-        SongSessionEdits.restoreUnpublishedDraftAfterFailedOpen(draftToRestore)
         #expect(SongSessionEdits.unsavedDraft == draft)
         #expect(incomingRequest(incoming) == .askToLeave(.openURL(incoming)))
 
-        // A later successful open still drops the draft and the session copy.
+        // A later successful open still drops the draft and the session copy,
+        // and does not put the draft back even when one is passed in.
         #expect(SongLeavePrompt.resolvingUnsavedDraft(.save, before: .openURL(incoming))
             == .openURL(incoming))
-        let opened = session.openPickedFile(incoming)
+        let opened = session.openIncomingFile(
+            incoming, restoreDraftIfOpenFails: draftToRestore)
         #expect(opened == nil)
         #expect(session.displayName == "AirDropped")
         #expect(SongSessionEdits.unsavedDraft == nil)
         #expect(SongSessionEdits.copy(for: songId) == nil)
-        // restore is not called after a successful open.
         #expect(incomingRequest(incoming) == .proceed(.openURL(incoming)))
     }
 
@@ -634,6 +635,23 @@ struct SongbookSessionTests {
         #expect(!SongbookSession.isAppInboxFile(outside))
         #expect(!SongbookSession.isAppInboxFile(inboxSibling))
         #expect(!SongbookSession.isAppInboxFile(inbox))
+        // A path that walks out of Inbox with .. is not an Inbox file.
+        let escaped = URL(
+            fileURLWithPath: inbox.path + "/../" + inboxSibling.lastPathComponent)
+        #expect(!SongbookSession.isAppInboxFile(escaped))
+        // A symlink in Inbox that points outside is not an Inbox file, and
+        // removing it must not delete the outside target.
+        let inboxLink = inbox.appendingPathComponent(
+            "Link-\(UUID().uuidString).songbook")
+        try FileManager.default.createSymbolicLink(
+            at: inboxLink, withDestinationURL: outside)
+        defer { try? FileManager.default.removeItem(at: inboxLink) }
+        #expect(!SongbookSession.isAppInboxFile(inboxLink))
+        SongbookSession.removeInboxCopy(at: escaped)
+        SongbookSession.removeInboxCopy(at: inboxLink)
+        #expect(FileManager.default.fileExists(atPath: inboxSibling.path))
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+        #expect(FileManager.default.fileExists(atPath: inboxLink.path))
 
         SongSessionEdits.reset()
         var session = SongbookSession(demoName: "zvuki_neba", demoURL: demo, songs: nil)

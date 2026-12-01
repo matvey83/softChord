@@ -192,11 +192,11 @@ struct ContentView: View {
     private func openIncoming(
         _ url: URL, restoreDraftIfOpenFails: SongSessionEdits.UnsavedDraft? = nil
     ) {
-        if let failure = session.openPickedFile(url) {
+        if let failure = session.openIncomingFile(
+            url, restoreDraftIfOpenFails: restoreDraftIfOpenFails
+        ) {
             incomingNoticeTitle = failure.title
             incomingNoticeMessage = failure.message
-            SongSessionEdits.restoreUnpublishedDraftAfterFailedOpen(
-                restoreDraftIfOpenFails)
         } else {
             filter = ""
             path = []
