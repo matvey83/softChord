@@ -254,3 +254,17 @@ This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and t
 - Both exports open with `newline=''`. The text already has `\r\n` (`getAsText`, and ChordPro adds it), so the default newline would write `\r\r\n` on Windows. The bytes are now the same on every OS, and the tests compare them exactly.
 - The legacy text import's fallback order (utf-8-sig, cp1250, cp1252, latin-1) is unchanged. Its cp1251 limit is in `KNOWN_ISSUES.md`.
 - `src/test_utf8_guards.py` scans the source instead of running every path. It runs inside `python test_song.py`. Its blind spots are listed in `KNOWN_ISSUES.md`. A real exception goes in an allowlist with the file, the exact snippet and the reason.
+
+### 2026-11-30 — iOS opens .songbook files from Files and AirDrop
+
+The iOS app declares `com.matvey83.softchord.songbook` in `UTExportedTypeDeclarations`, with the same extension (`songbook`), MIME type (`application/x-softchord-songbook`), description and conformance (`public.data`, `public.content`) as the macOS app in `softchord.spec`. It is exported, not imported, because SoftChord owns the type; the Mac and iOS apps are the same publisher, so both exporting it is consistent. `src/test_song.py` (`TestIosSongbookDocumentType`) checks the iOS plist against the spec and `packaging/linux` on every desktop CI run.
+
+`CFBundleDocumentTypes` lists the type with role Viewer and rank Owner. The desktop is an Editor, but the iOS app never writes the file it opens: it reads a read-only temporary copy. `LSSupportsOpeningDocumentsInPlace` is true, so Files hands over the original, security-scoped URL instead of copying it into Documents/Inbox; `SongbookSession.openPickedFile` already starts and stops security-scoped access and copies the file, so a file from `onOpenURL` goes through exactly the picker's path (size and iCloud checks, format check, a failure keeps the current songbook).
+
+`onOpenURL` is on the song list's NavigationStack. A file URL becomes `SongbookChangeRequest.openURL`, which asks Save / Don't Save / Cancel about a published dirty draft like Open from Files…, from an alert on the NavigationStack so it shows over a song page. Cancel keeps the draft and the page. A successful open clears the navigation path. Other URLs (`softchord://`) are still not handled, as before.
+
+### 2026-11-30 — incoming Save then a failed open still asks
+
+If Save is chosen on the incoming leave prompt and the file then fails to open, the song page stays on screen and stays dirty, but Save had unpublished the draft, so the next switch or file would not ask. The unpublished draft is put back on that failure. A test covers Save → failed open → a second incoming file still asks.
+
+After a successful open, a file the system left in the app's Documents/Inbox (AirDrop or Mail) is removed. A file from anywhere else is left alone, as before.
