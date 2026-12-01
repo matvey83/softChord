@@ -156,7 +156,55 @@ jobs:
             -project "SoftChord/SoftChord.xcodeproj" \
             -scheme "SoftChord" \
             -destination "platform=iOS Simulator,name=iPhone 17,OS=latest" \
+            -resultBundlePath ios-test-results.xcresult \
             CODE_SIGNING_ALLOWED=NO
+
+      # Keep the bundle briefly and print #expect details when tests fail.
+      # The path is fixed so upload does not depend on the DerivedData hash.
+      - name: Print iOS xcresult test details
+        if: failure()
+        run: |
+          set +e
+          BUNDLE=ios-test-results.xcresult
+          if [ ! -d "$BUNDLE" ]; then
+            echo "No $BUNDLE to inspect"
+            exit 0
+          fi
+          xcrun xcresulttool get test-results tests --path "$BUNDLE" | tee /tmp/ios-tests.json
+          printf '%s\n' \
+            'import json, subprocess, sys' \
+            'data = json.load(open("/tmp/ios-tests.json"))' \
+            'ids = []' \
+            'stack = [data]' \
+            'if isinstance(data, dict):' \
+            '    stack.extend(data.get("testNodes") or data.get("tests") or [])' \
+            'while stack:' \
+            '    node = stack.pop()' \
+            '    if not isinstance(node, dict):' \
+            '        continue' \
+            '    ident = node.get("nodeIdentifier") or node.get("nodeIdentifierURL")' \
+            '    ntype = (node.get("nodeType") or "")' \
+            '    result = (node.get("result") or "").lower()' \
+            '    if ident and "test case" in ntype.lower() and result == "failed" and ident not in ids:' \
+            '        ids.append(ident)' \
+            '    stack.extend(node.get("children") or [])' \
+            'for ident in ids:' \
+            '    print("----- test-details", ident, "-----")' \
+            '    sys.stdout.flush()' \
+            '    subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "test-details", "--test-id", ident, "--path", "ios-test-results.xcresult"])' \
+            'if not ids:' \
+            '    print("No failed test identifiers found in tests JSON")' \
+            > /tmp/print_xcresult.py
+          python3 /tmp/print_xcresult.py
+
+      - name: Upload iOS xcresult
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-xcresult
+          path: ios-test-results.xcresult
+          retention-days: 7
+          if-no-files-found: warn
 
   build:
     needs: [prepare, test, test-ios]
