@@ -3210,8 +3210,8 @@ class TestMoreAppOperations(unittest.TestCase):
     def test_import_chordpro_keeps_a_real_trailing_blank_line(self):
         # 179dca3 cases, adapted to this branch's import: a real trailing
         # blank line is kept; CRLF and \r\r\n are one line end each, so
-        # they do not add an extra blank line. No case pins a file that has
-        # no final newline (the owner is still deciding that rule).
+        # they do not add an extra blank line. A file with no final newline
+        # is pinned in test_import_without_a_final_newline_keeps_the_text_exactly.
         self._open_empty_temp_songbook()
         self.app.importSongFromChordProText(
             "{title:CRLF}\r\n[C]Hi [G]there\r\n")
@@ -3230,6 +3230,34 @@ class TestMoreAppOperations(unittest.TestCase):
                 " ORDER BY l.character_num")
         ]
         self.assertEqual(chords, ["C", "G"])
+
+    def test_import_without_a_final_newline_keeps_the_text_exactly(self):
+        # Lead decision, 10:08 PM ET Nov 30, after the owner skipped the
+        # question: if an imported file has no final newline, keep the
+        # text exactly as in the file (do not add a trailing \n).
+        td = self._open_empty_temp_songbook()
+        chordpro_path = os.path.join(td, "nonl.chordpro")
+        text_path = os.path.join(td, "nonl.txt")
+        with open(chordpro_path, "wb") as fh:
+            fh.write(b"{title:NoNL}\n[C]Hi [G]there")
+        with open(text_path, "wb") as fh:
+            fh.write(b"Am     C\nHi there")
+        self.app.importFromChordPro(chordpro_path)
+        self.app.importTextFiles([text_path])
+        texts = dict(self.app.curs.execute("SELECT title, text FROM songs"))
+        self.assertEqual(texts["NoNL"], "Hi there")
+        self.assertEqual(texts["nonl"], "Hi there")
+        chords = [
+            (title, character_num, chord)
+            for title, character_num, chord in self.app.curs.execute(
+                "SELECT s.title, l.character_num, l.chord"
+                " FROM song_chord_link l JOIN songs s ON s.id = l.song_id"
+                " ORDER BY s.title, l.character_num")
+        ]
+        self.assertEqual(chords, [
+            ("NoNL", 0, "C"), ("NoNL", 3, "G"),
+            ("nonl", 0, "Am"), ("nonl", 7, "C"),
+        ])
 
     def test_import_chordpro_stores_non_numeric_subtitle(self):
         self._open_empty_temp_songbook()
