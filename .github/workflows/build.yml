@@ -123,6 +123,26 @@ jobs:
       - name: Install Python requirements
         run: python -m pip install -r requirements.txt
 
+      # TEMPORARY (PR #22): dump the exported PDF on Windows, offscreen and
+      # native, to see what the extracted text comes from. Removed before merge.
+      - name: PDF probe (temporary)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        working-directory: src
+        shell: pwsh
+        run: |
+          python _pdf_probe.py ../pdf-probe/offscreen
+          $env:QT_QPA_PLATFORM = "windows"
+          python _pdf_probe.py ../pdf-probe/native
+
+      - name: Upload PDF probe (temporary)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf-probe-windows
+          path: pdf-probe
+
       # Both scripts exit with the unittest result (os._exit), so a crash of
       # Qt while Python shuts down cannot fail a passing run.
       - name: Desktop unit tests
