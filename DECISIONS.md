@@ -254,3 +254,15 @@ This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and t
 - Both exports open with `newline=''`. The text already has `\r\n` (`getAsText`, and ChordPro adds it), so the default newline would write `\r\r\n` on Windows. The bytes are now the same on every OS, and the tests compare them exactly.
 - The legacy text import's fallback order (utf-8-sig, cp1250, cp1252, latin-1) is unchanged. Its cp1251 limit is in `KNOWN_ISSUES.md`.
 - `src/test_utf8_guards.py` scans the source instead of running every path. It runs inside `python test_song.py`. Its blind spots are listed in `KNOWN_ISSUES.md`. A real exception goes in an allowlist with the file, the exact snippet and the reason.
+
+## 2026-11-30 — Windows PDF text check under offscreen Qt (PR #22)
+
+With PR #22, offscreen Qt on Windows CI loads the system fonts, so the exported PDF has a text layer, and #21's empty-text skip no longer applies. QtPdf then returned each lyric letter on its own line, twice (`П\r\nП\r\nр\r\nр…`), and the two PDF text tests failed.
+
+A temporary CI probe exported the test song on windows-latest with the offscreen and the native (`windows`) platform:
+- Both PDFs render the same page. The glyph positions in the content streams are the same, and the two lines sit 36 pt apart.
+- Native: QtPdf extracts `Привет café \x01` per line, which is correct.
+- Offscreen: the Segoe UI Emoji font has `/W [0 [16963 8148]]`, about 17 em per glyph; native has `[646 1373]`. Offscreen Qt does not draw that color font, and it writes bogus widths for it.
+- The offscreen PDF with only that `/W` entry replaced by the native widths (same byte length) extracts `Привет café` per line.
+
+Decision (the SoftChord lead approved this test change): this is a test-platform artifact, not a product bug. On Windows under offscreen Qt only, when the exact text is missing, `_assert_pdf_has_text` compares letters: whitespace removed and each run of one letter collapsed to one. Every other platform, and native Windows, still needs the exact text. Undo: drop `_offscreen_windows_pdf_letters` and its use in `src/test_song.py`.
