@@ -1401,6 +1401,74 @@ class SoftChordEditorTest(unittest.TestCase):
         QtWidgets.QApplication.processEvents()
         self.assertEqual(finished, [])
 
+    def test_an_unexpected_emit_error_is_not_silenced_but_the_flight_is_dropped(self):
+        """Only RuntimeError (a deleted Qt object) is expected from emit.
+
+        Any other error is logged by type only (no traceback or message),
+        a dialog is shown on the GUI thread, and the flight is still
+        closed and dropped.
+        """
+        import softchord_auth
+
+        account = self._swap_account(
+            lambda exchange: None, origin=self._contract()["publicOrigin"])
+        emitted = []
+        original_emit = softchord_auth._Flight.emit
+
+        def failing_emit(flight, result):
+            emitted.append(flight)
+            raise TypeError("unexpected")
+
+        hooked = []
+        original_hook = threading.excepthook
+        threading.excepthook = lambda args: hooked.append(args.exc_type)
+        self.addCleanup(setattr, threading, "excepthook", original_hook)
+        shown = []
+        original_critical = QtWidgets.QMessageBox.critical
+
+        def capture_critical(parent, title, text, *args, **kwargs):
+            shown.append((threading.current_thread() is threading.main_thread(),
+                          title, text))
+            return QtWidgets.QMessageBox.StandardButton.Ok
+
+        QtWidgets.QMessageBox.critical = capture_critical
+        self.addCleanup(setattr, QtWidgets.QMessageBox, "critical",
+                        original_critical)
+        softchord_auth._Flight.emit = failing_emit
+        self.addCleanup(setattr, softchord_auth._Flight, "emit", original_emit)
+        finished = []
+        captured = io.StringIO()
+        with contextlib.redirect_stderr(captured):
+            account._start(lambda: "result", finished.append)
+
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                with softchord_auth._FLIGHTS_LOCK:
+                    dropped = emitted and emitted[0] not in softchord_auth._FLIGHTS
+                if dropped:
+                    break
+                time.sleep(0.01)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not shown:
+                QtWidgets.QApplication.processEvents()
+                time.sleep(0.01)
+
+        self.assertEqual(hooked, [])
+        log = captured.getvalue()
+        self.assertIn("TypeError", log)
+        self.assertNotIn("unexpected", log)
+        self.assertNotIn("Traceback", log)
+        self.assertEqual(len(shown), 1)
+        self.assertTrue(shown[0][0], "the error dialog must run on the GUI thread")
+        self.assertEqual(shown[0][1], "SoftChord error")
+        self.assertEqual(shown[0][2], "An unexpected error occurred:\n\nTypeError")
+        self.assertEqual(len(emitted), 1)
+        with softchord_auth._FLIGHTS_LOCK:
+            self.assertNotIn(emitted[0], softchord_auth._FLIGHTS)
+        self.assertIsNone(emitted[0]._signals)
+        QtWidgets.QApplication.processEvents()
+        self.assertEqual(finished, [])
+
     def test_sign_out_everywhere_posts_logout_all(self):
         """Logout-all matches the contract: bearer, JSON, and an empty object."""
         from softchord_auth import HttpResult, JsonEnforcingTransport

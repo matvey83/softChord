@@ -1279,6 +1279,13 @@
       (mode === "text" ? editor : sheet).focus({ preventScroll: true });
       return;
     }
+    if (draft.mode === "text" && composing) {
+      // Ctrl/Cmd+K during an IME composition: keep what was composed as one
+      // edit, and stop waiting for a compositionend, which may never reach
+      // this page once the editor is hidden.
+      composing = false;
+      commitEdit("insertCompositionText");
+    }
     var anchor = topLine();
     if (draft.mode === "chords") {
       chordMode.leave();
@@ -2267,6 +2274,7 @@
     // open, which is when this page can receive the key. On the song list
     // they are left to the browser.
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+        !event.isComposing && event.keyCode !== 229 &&
         !notice.open && !leaveDialog.open && !chordEntryOpen() && !songView.hidden && openId != null) {
       if (key === "k" || key === "K") {
         event.preventDefault();

@@ -3206,6 +3206,33 @@ class TestMoreAppOperations(unittest.TestCase):
         ]
         self.assertEqual(chords, ["C", "G"])
 
+    def test_import_chordpro_title_only_or_empty_file_can_be_opened(self):
+        # Do not pin the stored text for a file with no final newline;
+        # the owner is deciding that rule. These files must still import
+        # and the desktop reader must open them.
+        self._open_empty_temp_songbook()
+        self.app.importSongFromChordProText("{title:F}\n")
+        self.app.importSongFromChordProText("")
+        rows = list(self.app.curs.execute(
+            "SELECT id, title, text FROM songs ORDER BY id"))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][1], "F")
+        for song_id, title, text in rows:
+            self.assertIsInstance(text, str)
+            song = Song(self.app, song_id)
+            self.app.setCurrentSong(song)
+            self.assertEqual(self.app.current_song.id, song_id)
+            self.assertIsInstance(song.getAllText(), str)
+            self.assertIsInstance(song.getAsText(), str)
+
+    def test_empty_song_can_be_opened_and_read(self):
+        self._open_empty_temp_songbook()
+        song = create_test_song(self.app, song_id=0, title="Empty", text="")
+        self.app.setCurrentSong(song)
+        self.assertEqual(self.app.current_song.id, 0)
+        self.assertEqual(song.getAllText(), "")
+        self.assertIsInstance(song.getAsText(), str)
+
     def test_import_chordpro_stores_non_numeric_subtitle(self):
         self._open_empty_temp_songbook()
         self.app.importSongFromChordProText(
