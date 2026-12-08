@@ -195,10 +195,13 @@ class _FlowLayout(QtWidgets.QLayout):
         return self.minimumSize()
 
     def minimumSize(self):
+        # _layout places every item at its size hint and never shrinks one,
+        # so the widest hint is the narrowest width that fits. (A button's
+        # minimum, from the style sheet's min-width, is smaller than that.)
         size = QtCore.QSize()
         for item in self._items:
             if not item.isEmpty():
-                size = size.expandedTo(item.minimumSize())
+                size = size.expandedTo(item.sizeHint())
         margins = self.contentsMargins()
         return size + QtCore.QSize(margins.left() + margins.right(),
                                    margins.top() + margins.bottom())
