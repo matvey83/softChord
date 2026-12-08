@@ -9018,8 +9018,7 @@ class TestNormalizeLineEndings(unittest.TestCase):
 
 
 def _offscreen_windows_pdf_letters(text):
-    """Text extracted from a PDF that offscreen Qt wrote on Windows, as its
-    letters in order: whitespace removed and each run of one letter cut to one.
+    """The lyric letters of text that offscreen Qt's Windows PDF made, or None.
 
     Offscreen Qt's FreeType engine writes widths of about 17 em for the
     Segoe UI Emoji glyph into the PDF (/W [16963 8148]; the native Windows
@@ -9028,10 +9027,45 @@ def _offscreen_windows_pdf_letters(text):
     column by column ("П\r\nП\r\nр\r\nр..."). With only those widths
     corrected, the same PDF extracts "Привет café" per line. The app runs on
     the native platform, so this is a test-platform artifact (DECISIONS.md).
+
+    Only that exact shape is accepted: every non-blank line is one character,
+    and the characters come in identical pairs (one per lyric line). Then the
+    letters are every second character. Anything else, such as letters out of
+    order, a line with several characters, a letter without its twin, or
+    missing text, gives None, so the caller fails on it.
     """
-    letters = [c for c in text if not c.isspace()]
-    return "".join(c for i, c in enumerate(letters)
-                   if i == 0 or c != letters[i - 1])
+    chars = [line.strip() for line in text.splitlines() if line.strip()]
+    if not chars or len(chars) % 2 or any(len(c) != 1 for c in chars):
+        return None
+    if any(chars[i] != chars[i + 1] for i in range(0, len(chars), 2)):
+        return None
+    return "".join(chars[::2])
+
+
+class TestOffscreenWindowsPdfArtifact(unittest.TestCase):
+    """_offscreen_windows_pdf_letters accepts only the column-by-column text."""
+
+    def test_accepts_the_two_line_column_reading(self):
+        letters = [c for c in "Привет café" if c != " "]
+        text = "".join(c + "\r\n" + c + "\r\n" for c in letters)
+        self.assertEqual(_offscreen_windows_pdf_letters(text),
+                         "Приветcafé")
+
+    def test_blank_and_space_lines_are_ignored(self):
+        text = "П\r\nП\r\n \r\n \r\nр\r\nр\r\n\r\n"
+        self.assertEqual(_offscreen_windows_pdf_letters(text), "Пр")
+
+    def test_repeated_letters_in_the_lyric_are_kept(self):
+        text = "".join(c + "\n" + c + "\n" for c in "aab")
+        self.assertEqual(_offscreen_windows_pdf_letters(text), "aab")
+
+    def test_rejects_anything_else(self):
+        for text in ("", "   \r\n", "Привет café", "Привет\r\nПривет",
+                     "П\r\nП\r\nр",            # a letter without its twin
+                     "П\r\nр\r\nП\r\nр\r\n",  # lines not in pairs
+                     "П\r\nП\r\nрр\r\nрр\r\n"):  # a line of two letters
+            with self.subTest(text=text):
+                self.assertIsNone(_offscreen_windows_pdf_letters(text))
 
 
 class TestUtf8CopyAndExport(unittest.TestCase):
@@ -9328,8 +9362,10 @@ class TestUtf8CopyAndExport(unittest.TestCase):
                           "PDF Unicode text is verified on Linux/macOS only")
         if (sys.platform == "win32" and expected not in text
                 and QtGui.QGuiApplication.platformName() == "offscreen"):
-            text = _offscreen_windows_pdf_letters(text)
-            expected = _offscreen_windows_pdf_letters(expected)
+            letters = _offscreen_windows_pdf_letters(text)
+            if letters is not None:
+                text = letters
+                expected = "".join(expected.split())
         self.assertIn(expected, text)
 
     # The emoji is not checked in PDFs: it is drawn from a color bitmap font
