@@ -344,48 +344,32 @@ class SongbookIO:
         """
         Exports the selected song (one) to a TEXT file.
         """
-
-        self._flushCurrentSong()
-
-        self.setWaitCursor(
-        )  # For some reason, without this line, the selection is not updated yet when running softchord_test.py
-        try:
-            if not self.getSelectedSongIds():
-                self.error("No songs are selected")
-                return
-            elif len(self.getSelectedSongIds()) > 1:
-                self.error("More than one song is selected.")
-                return
-        finally:
-            self.restoreCursor()
-
-        if not text_file:
-            suggested_path = os.path.join(QtCore.QDir.home().path(),
-                                          self.current_song.title + ".txt")
-
-            text_file, _ = QtWidgets.QFileDialog.getSaveFileName(
-                self.win,
-                "Save text file as:",
-                suggested_path,
-                "Text format (*.txt)",
-            )
-        if text_file:
-            self.setWaitCursor()
-            try:
-                with open(text_file, 'w', encoding='utf-8-sig', newline='') as fh:
-                    for song_id in self.getSelectedSongIds():
-                        # NOTE for now there will always be only one song exported.
-                        song = self._songForOutput(song_id)
-                        song_text = song.getAsText()
-                        fh.write(song_text)
-            finally:
-                self.restoreCursor()
+        self._exportSelectedSong(
+            text_file,
+            ".txt",
+            "Text format (*.txt)",
+            lambda song: song.getAsText(),
+        )
 
     def exportToChordPro(self, filename=None):
         """
         Exports the selected song (one) to a ChordPro format.
         """
+        self._exportSelectedSong(
+            filename,
+            ".chordpro",
+            "ChordPro format (*.chordpro)",
+            # Fix the line endings that that they work on all OSes, including Windows NotePad:
+            lambda song: song.getAsChordProText().replace('\n', '\r\n'),
+        )
 
+    def _exportSelectedSong(self, path, extension, file_filter, serialize):
+        """Write the one selected song to a UTF-8 file.
+
+        path is the file to write, or empty to ask with a save dialog.
+        serialize turns a song into the text to write. The file is written
+        as UTF-8 with a BOM and no line-ending translation (DECISIONS.md).
+        """
         self._flushCurrentSong()
 
         self.setWaitCursor(
@@ -400,30 +384,24 @@ class SongbookIO:
         finally:
             self.restoreCursor()
 
-        if not filename:
+        if not path:
             suggested_path = os.path.join(QtCore.QDir.home().path(),
-                                          self.current_song.title + ".chordpro")
+                                          self.current_song.title + extension)
 
-            filename, _ = QtWidgets.QFileDialog.getSaveFileName(
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self.win,
                 "Save text file as:",
                 suggested_path,
-                "ChordPro format (*.chordpro)",
+                file_filter,
             )
-        if filename:
+        if path:
             self.setWaitCursor()
             try:
-                with open(filename, 'w', encoding='utf-8-sig', newline='') as fh:
+                with open(path, 'w', encoding='utf-8-sig', newline='') as fh:
                     for song_id in self.getSelectedSongIds():
                         # NOTE for now there will always be only one song exported.
                         song = self._songForOutput(song_id)
-
-                        song_text = song.getAsChordProText()
-
-                        # Fix the line endings that that they work on all OSes, including Windows NotePad:
-                        song_text = song_text.replace('\n', '\r\n')
-
-                        fh.write(song_text)
+                        fh.write(serialize(song))
             finally:
                 self.restoreCursor()
 

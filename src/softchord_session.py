@@ -19,41 +19,24 @@ import sqlite3
 import traceback
 
 from softchord_chords import (
-    PREFER_SHARPS,
-    PREFER_FLATS,
-    PREFER_NEITHER,
     chord_types_list,
     alternative_type_names,
     global_notes_list,
-    DetectedKey,
-    prefer_from_major_tonic,
-    score_key,
-    family_score,
-    key_label,
     best_detected_key,
-    detect_region_start_indices,
     auto_detected_key_labels,
     format_auto_detected_key_text,
-    replace_russian_characeters,
-    transpose_note,
-    convert_chord_from_string,
     parse_chord,
     is_valid_chord_text,
 )
 from softchord_song import (
-    AddChordCommand,
-    DeleteChordCommand,
-    ReplaceChordCommand,
     DeleteSongsCommand,
     ImportSongsCommand,
     RemoveTrailingSpacesCommand,
     RenumberSongsCommand,
     SongTextSnapshot,
-    SongsTableRow,
     SongsTableModel,
     SongsProxyModel,
     SongChord,
-    SongChar,
     Song,
     TransposeSongCommand,
     text_has_trailing_spaces,
@@ -72,31 +55,13 @@ from softchord_text import (chord_room, tidy_chord_room, tidy_moved,
                              line_letter_range, chord_drag_direction, lyric_renumber_map,
                             next_free_character)
 from softchord_io import (
-    SQLITE_HEADER,
-    SONGS_TABLE_SQL,
-    SONG_CHORD_LINK_TABLE_SQL,
-    chordpro_extensions,
-    _normalize_local_path,
-    read_import_text_file,
-    connect_existing_songbook,
-    parse_chord_over_lyrics,
-    assign_chord_anchors,
     SongbookIO,
 )
 
-# FIXME Make this an option? Or save into the songbook file?
-PRINT_SONGBOOK = False
+# For full-page printout:
+LYRICS_SIZE = 20  # 14
+CHORDS_SIZE = 12  # 9
 
-# For Zvuki Neba songbook:
-if PRINT_SONGBOOK:
-    LYRICS_SIZE = 11  # 14
-    CHORDS_SIZE = 7  # 9
-else:
-    # For full-page printout:
-    LYRICS_SIZE = 20  # 14
-    CHORDS_SIZE = 12  # 9
-
-CHORDS_COLOR = "BLACK"
 CHORDS_COLOR = "BLUE"
 # Text in a chord position that is not a chord (the editor will not save it,
 # but a songbook made elsewhere can hold it).
@@ -105,15 +70,6 @@ UNRECOGNIZED_CHORDS_COLOR = "RED"
 SELECTED_LETTER_COLOR = QtGui.QColor(0, 122, 255, 51)  # 20%
 SELECTED_CHORD_HALO_COLOR = QtGui.QColor(0, 122, 255, 64)  # 25%
 SELECTED_CHORD_LINE_COLOR = QtGui.QColor(0, 122, 255)
-
-if not os.path.basename(sys.executable).lower().startswith("python"):
-    exec_dir = os.path.dirname(sys.executable)
-else:
-    exec_dir = "."
-
-# script_ui_file = os.path.join(exec_dir, "softchord_main_window.ui" )
-# chord_dialog_ui_file = os.path.join(exec_dir, "softchord_chord_dialog.ui")
-# pdf_dialog_ui_file = os.path.join(exec_dir, "softchord_pdf_dialog.ui")
 
 import softchord_main_window_ui, softchord_chord_dialog_ui, softchord_pdf_dialog_ui
 from softchord_toolbar import SongToolbar
