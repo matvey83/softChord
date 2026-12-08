@@ -511,6 +511,8 @@ QFrame#song_toolbar_separator { background: %(border)s; border: 0; }
 #song_toolbar QToolButton#song_toolbar_actionSaveEditTool {
     background: %(save)s; color: %(on_save)s; border-color: %(save)s;
     font-weight: 600; }
+#song_toolbar QToolButton#song_toolbar_actionSaveEditTool:hover:!pressed:!disabled {
+    background: %(save_hover)s; border-color: %(save_hover)s; }
 #song_toolbar QToolButton#song_toolbar_actionSaveEditTool:pressed {
     background: %(save_down)s; border-color: %(save_down)s; }
 #song_toolbar QToolButton#song_toolbar_actionSaveEditTool:disabled {
@@ -519,7 +521,8 @@ QFrame#song_toolbar_separator { background: %(border)s; border: 0; }
 """ % {"size": BUTTON_SIZE, "hover": hover.name(), "border": border.name(),
        "accent": accent.name(), "on_accent": on_accent.name(),
        "save": save.name(), "on_save": on_save.name(),
-       "save_down": save.darker(115).name(), "text": text.name()})
+       "save_down": save.darker(115).name(),
+       "save_hover": save.darker(108).name(), "text": text.name()})
         finally:
             self._restyling = False
 

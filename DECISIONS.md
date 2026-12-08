@@ -272,5 +272,7 @@ Decision (the SoftChord lead approved this test change): this is a test-platform
 - The fill is the palette's Highlight color and the label is HighlightedText. These are the same palette roles the toolbar already uses for the selected Chords/Lyrics segment, so Save follows the system accent and dark mode, as the other toolbar colors do.
 - If that pair's contrast is below 3:1 (WCAG for large text and UI parts), Save uses `#007aff` with white text instead, which is web's color (contrast about 4:1).
 - While Save is pressed it gets 15% darker. The disabled rule keeps it plain, but Save is hidden while the draft is clean, so this only matters if it is shown while disabled.
+- Hover: the filled Save had lost the hover tint the plain button had, because its more specific rule beat the general hover rule. It now gets 8% darker on hover (`darker(108)`), on both the palette-accent path and the `#007aff` fallback. The hover rule excludes `:pressed`, so a pressed Save stays 15% darker.
+- Label contrast is left as it is on purpose. White on the accent is about 3.7–4.0:1 (light Fusion 3.69, dark 3.96, fallback 4.02), the same as web Save, so this is a deliberate parity choice, even though it is below WCAG AA 4.5:1 for this text size.
 - Discard, and when Save and Discard show (only while the draft is dirty), are unchanged. Web and iOS are unchanged.
 - `TestSaveFilledButton` in `src/test_song.py` grabs the button on the Linux offscreen platform with light and dark palettes. Native macOS and Windows rendering was not checked.

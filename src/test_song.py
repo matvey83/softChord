@@ -8948,6 +8948,23 @@ class TestSaveFilledButton(unittest.TestCase):
 
     setUpClass = TestSaveAndDiscard.__dict__["setUpClass"]
     setUp = TestSaveAndDiscard.setUp
+
+    def setUp(self):
+        # The app is one process-wide instance, so a palette a test sets must
+        # be put back (L1).
+        app = QtWidgets.QApplication.instance()
+        saved = [(app, QtGui.QPalette(app.palette()))]
+        TestSaveAndDiscard.setUp(self)
+        for widget in (self.app.win, self.app.toolbar):
+            saved.append((widget, QtGui.QPalette(widget.palette())))
+        self.addCleanup(self.restore_palettes, saved)
+
+    @staticmethod
+    def restore_palettes(saved):
+        for target, palette in saved:
+            target.setPalette(palette)
+        QtWidgets.QApplication.processEvents()
+
     tearDown = TestSaveAndDiscard.tearDown
     select_song = TestSaveAndDiscard.select_song
     row_of = TestSaveAndDiscard.row_of
@@ -9010,6 +9027,7 @@ class TestSaveFilledButton(unittest.TestCase):
         palette.setColor(role.ButtonText, QtGui.QColor(text))
         palette.setColor(role.Highlight, QtGui.QColor(highlight))
         palette.setColor(role.HighlightedText, QtGui.QColor(highlighted_text))
+        QtWidgets.QApplication.instance().setPalette(palette)
         self.app.win.setPalette(palette)
         self.app.toolbar.setPalette(palette)
         QtWidgets.QApplication.processEvents()
@@ -9038,6 +9056,87 @@ class TestSaveFilledButton(unittest.TestCase):
         self.add_chord_edit()
         self.apply_palette("#efefef", "#000000", "#808080", "#888888")
         self.assertEqual(self.fill_color(self.save_button()).name(), "#007aff")
+
+    def save_rule_colors(self):
+        """(fill, hover, pressed) backgrounds of the Save rules, by selector."""
+        sheet = self.app.toolbar.styleSheet()
+        base = "#song_toolbar QToolButton#song_toolbar_actionSaveEditTool"
+        found = {}
+        for selector, body in re.findall(r"([^{}]+)\{([^}]*)\}", sheet):
+            selector = selector.strip()
+            color = re.search(r"background:\s*(#[0-9a-fA-F]{6})", body)
+            if color and selector.startswith(base):
+                found[selector[len(base):]] = QtGui.QColor(color.group(1))
+        return found[""], found[":hover:!pressed:!disabled"], found[":pressed"]
+
+    def save_label_color(self):
+        """The `color:` of the base Save rule (the label)."""
+        sheet = self.app.toolbar.styleSheet()
+        base = "#song_toolbar QToolButton#song_toolbar_actionSaveEditTool"
+        for selector, body in re.findall(r"([^{}]+)\{([^}]*)\}", sheet):
+            if selector.strip() == base:
+                return QtGui.QColor(re.search(
+                    r"(?<!-)color:\s*(#[0-9a-fA-F]{6})", body).group(1))
+        raise AssertionError("no base Save rule")
+
+    def rendered_label_color(self, button, expected):
+        """The pixel in the button's middle area closest to `expected`."""
+        image = button.grab().toImage()
+        best = None
+        for x in range(image.width() // 4, 3 * image.width() // 4):
+            for y in range(image.height() // 4, 3 * image.height() // 4):
+                c = image.pixelColor(x, y)
+                d = sum(abs(a - b) for a, b in zip(
+                    (c.red(), c.green(), c.blue()),
+                    (expected.red(), expected.green(), expected.blue())))
+                if best is None or d < best[0]:
+                    best = (d, c)
+        return best[1]
+
+    def test_hover_is_darker_than_the_fill_and_lighter_than_pressed(self):
+        self.add_chord_edit()
+        for palette in (("#efefef", "#000000", "#308cc6", "#ffffff"),
+                        ("#323232", "#ffffff", "#2a82da", "#ffffff"),
+                        ("#efefef", "#000000", "#808080", "#888888")):
+            with self.subTest(palette=palette):
+                self.apply_palette(*palette)
+                fill, hover, pressed = self.save_rule_colors()
+                self.assertEqual(fill.rgb(),
+                                 self.fill_color(self.save_button()).rgb())
+                self.assertNotEqual(hover.rgb(), fill.rgb())
+                levels = [c.lightnessF() for c in (fill, hover, pressed)]
+                self.assertGreater(levels[0], levels[1], palette)
+                self.assertGreater(levels[1], levels[2], palette)
+                self.assertEqual(pressed.rgb(), fill.darker(115).rgb())
+                self.assertEqual(hover.rgb(), fill.darker(108).rgb())
+                # L2: the label color is the on-accent color of the pair.
+                accent = QtGui.QColor(palette[2])
+                on_accent = QtGui.QColor(palette[3])
+                _, label = softchord_toolbar.save_colors(accent, on_accent)
+                self.assertEqual(self.save_label_color().rgb(), label.rgb())
+                self.assertEqual(
+                    self.rendered_label_color(self.save_button(), label).rgb(),
+                    label.rgb())
+
+    def test_rendered_hover_and_pressed_on_the_button(self):
+        """Grab the Save button after hover and press events (Linux offscreen)."""
+        self.add_chord_edit()
+        button = self.save_button()
+        fill = self.fill_color(button)
+        enter = QtGui.QEnterEvent(QtCore.QPointF(5, 5), QtCore.QPointF(5, 5),
+                                  QtCore.QPointF(5, 5))
+        QtWidgets.QApplication.sendEvent(button, enter)
+        QtWidgets.QApplication.processEvents()
+        hover = self.fill_color(button)
+        self.assertTrue(button.underMouse())
+        self.assertEqual(hover.rgb(), fill.darker(108).rgb())
+        QTest.mousePress(button, Qt.MouseButton.LeftButton,
+                         pos=button.rect().center())
+        QtWidgets.QApplication.processEvents()
+        pressed = self.fill_color(button)
+        QTest.mouseRelease(button, Qt.MouseButton.LeftButton,
+                           pos=QtCore.QPoint(-5, -5))
+        self.assertEqual(pressed.rgb(), fill.darker(115).rgb())
 
 
 class TestUtf8CopyAndExport(unittest.TestCase):
