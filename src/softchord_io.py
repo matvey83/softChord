@@ -1,6 +1,7 @@
 """Songbook files and song import/export."""
 
 import os
+import re
 import shutil
 import sqlite3
 import traceback
@@ -40,6 +41,18 @@ def _normalize_local_path(path):
         if local:
             return local
     return path
+
+
+def normalize_line_endings(text):
+    r"""Return text with \r\n, \r\r\n, and lone \r line ends turned into \n.
+
+    A run of \r before \n is one line end (Windows v1.1 text/ChordPro
+    exports, and re-exports of songs that still have a stored \r, write
+    \r\r\n). Exports and copies write \r\n, and old Mac files use a lone
+    \r. Songs are stored with \n only, so importing an exported file and
+    exporting it again gives the same bytes (no \r\r\n).
+    """
+    return re.sub(r"\r*\n|\r", "\n", text)
 
 
 def read_import_text_file(filename):
@@ -526,9 +539,11 @@ class SongbookIO:
         Will raise an exception if an error in the text was found.
         """
 
-        song_text = input_text.split('\n')
+        # Store \n only: a \r kept here would be written out as \r\r\n.
+        song_text = normalize_line_endings(input_text).split('\n')
         # Remove the 2 last empty lines:
-        if song_text[-1] == "":
+        ends_with_line_end = song_text[-1] == ""
+        if ends_with_line_end:
             song_text.pop(-1)
 
         # Attempt to derive the song number from the title:
@@ -573,6 +588,11 @@ class SongbookIO:
                 global_song_chords[song_char_num] = chord
 
             line_start_char_num += len(lyrics) + 1  # 1 for the EOL character
+        # The last line ends with \n only when the file's did, so a file
+        # exported without one (every export) imports and exports again
+        # byte for byte, and a file with one comes back with it.
+        if not ends_with_line_end:
+            global_song_text = global_song_text[:-1]
 
         return self._importSongFromLyricsAndChords(song_num, song_title, "",
                                                    global_song_text,
@@ -652,7 +672,13 @@ class SongbookIO:
         tmp_warnings = []
         song_lines = []
 
-        for line in song_text.split('\n'):
+        lines = normalize_line_endings(song_text).split('\n')
+        # A file that ends with a line end has no last line after it (the
+        # same as importSongFromText).
+        ends_with_line_end = lines[-1] == ""
+        if ends_with_line_end:
+            lines.pop(-1)
+        for line in lines:
             line = line.rstrip()  # Remove the EOL character(s)
 
             if line.startswith('#'):
@@ -733,6 +759,11 @@ class SongbookIO:
                 global_song_chords[song_char_num] = chord
 
             line_start_char_num += len(lyrics) + 1  # 1 for the EOL character
+        # The last line ends with \n only when the file's did, so a file
+        # exported without one (every export) imports and exports again
+        # byte for byte, and a file with one comes back with it.
+        if not ends_with_line_end:
+            global_song_text = global_song_text[:-1]
 
         # Attempt to derive the song number from the title:
         # (if it wasn't already set from the subtitle)

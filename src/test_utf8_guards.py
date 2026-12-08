@@ -82,6 +82,10 @@ _NON_UTF8_CLIPBOARD_TYPES = ("com.apple.traditional-mac-plain-text",
 _SUBPROCESS_CALLS = {"run", "check_output", "Popen", "call", "check_call"}
 # Always text (locale-decoded) unless an encoding is passed.
 _SUBPROCESS_TEXT_CALLS = {"getoutput", "getstatusoutput"}
+# Scopes that own the names bound in them (see scan_python_source).
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+# Path methods that yield paths.
+_PATH_ITERATORS = {"iterdir", "glob", "rglob"}
 _PATH_TYPES = {"pathlib." + name for name in (
     "Path", "PurePath", "PosixPath", "WindowsPath", "PurePosixPath",
     "PureWindowsPath")}
@@ -189,29 +193,101 @@ def scan_python_source(source, filename):
             return aliases[head] + ("." + rest if rest else "")
         return dotted or ""
 
-    # Names bound to a path: p = Path(...), q = p / "x", r = q.parent.
-    path_names = set()
+    # Names bound to a path, per scope (module, function, lambda, class
+    # body): p = Path(...), q = p / "x", r = q.parent, p: Path = ...,
+    # def f(p: Path), and "for p in Path(d).iterdir()". A name bound in a
+    # function is that function's own; the same name in another function
+    # (f = QFile(...)) is not a path. Within one scope any path binding
+    # makes the name a path (the scan does not follow the order of lines).
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
 
-    def is_path(node):
+    def scope_of(node):
+        node = parents.get(node)
+        while node is not None and not isinstance(node, _SCOPES):
+            node = parents.get(node)
+        return node if node is not None else tree
+
+    def enclosing_scopes(scope):
+        """scope, then the scopes whose names it sees (classes are skipped,
+        as Python does for the methods inside them)."""
+        yield scope
+        node = scope
+        while node is not tree:
+            node = scope_of(node)
+            if not isinstance(node, ast.ClassDef):
+                yield node
+
+    bound = {}       # scope -> every name bound in it
+    path_names = {}  # scope -> names bound to a path in it
+    # (scope, name, value or None, annotation or None) for each binding.
+    bindings = []
+
+    def bind(scope, target, value=None, annotation=None, iterates=False):
+        if isinstance(target, ast.Name):
+            bound.setdefault(scope, set()).add(target.id)
+            bindings.append((scope, target.id, value, annotation, iterates))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                bind(scope_of(node), target, node.value)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            bind(scope_of(node), node.target, node.value,
+                 getattr(node, "annotation", None))
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            bind(scope_of(node), node.target, node.iter, iterates=True)
+        elif isinstance(node, ast.comprehension):
+            bind(scope_of(node), node.target, node.iter, iterates=True)
+        elif isinstance(node, ast.withitem) and node.optional_vars:
+            bind(scope_of(node), node.optional_vars)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                               ast.Lambda)):
+            arguments = node.args
+            for arg in (arguments.posonlyargs + arguments.args
+                        + arguments.kwonlyargs
+                        + [a for a in (arguments.vararg, arguments.kwarg)
+                           if a]):
+                bound.setdefault(node, set()).add(arg.arg)
+                bindings.append((node, arg.arg, None, arg.annotation, False))
+
+    def is_path_type(annotation):
+        return annotation is not None and \
+            resolve(_dotted(annotation)) in _PATH_TYPES
+
+    def is_path(node, scope):
         if isinstance(node, ast.Call):
             if resolve(_dotted(node.func)) in _PATH_TYPES:
                 return True
             # p.with_suffix(".txt"), p.resolve()
             return isinstance(node.func, ast.Attribute) and \
-                is_path(node.func.value)
+                is_path(node.func.value, scope)
         if isinstance(node, ast.Attribute):
-            return is_path(node.value)  # p.parent
+            return is_path(node.value, scope)  # p.parent
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            return is_path(node.left)
-        return isinstance(node, ast.Name) and node.id in path_names
+            return is_path(node.left, scope)
+        if isinstance(node, ast.Name):
+            for visible in enclosing_scopes(scope):
+                if node.id in bound.get(visible, ()):
+                    return node.id in path_names.get(visible, ())
+        return False
 
-    assigns = [node for node in ast.walk(tree)
-               if isinstance(node, ast.Assign)]
+    def iterates_paths(node, scope):
+        """Path(d).iterdir(), p.glob("*.txt"), p.rglob(...)."""
+        return isinstance(node, ast.Call) and \
+            isinstance(node.func, ast.Attribute) and \
+            node.func.attr in _PATH_ITERATORS and \
+            is_path(node.func.value, scope)
+
     for _pass in range(3):
-        for node in assigns:
-            if is_path(node.value):
-                path_names.update(target.id for target in node.targets
-                                  if isinstance(target, ast.Name))
+        for scope, name, value, annotation, iterates in bindings:
+            if is_path_type(annotation) or (
+                    value is not None and (
+                        iterates_paths(value, scope) if iterates
+                        else is_path(value, scope))):
+                path_names.setdefault(scope, set()).add(name)
 
     # Module-level string constants, e.g. SOFTCHORD_LYRICS_MIME = "...".
     constants = {}
@@ -273,7 +349,7 @@ def scan_python_source(source, filename):
                 or _kwarg(node, "mode") is not None
                 or any(_kwarg(node, key) is not None
                        for key in ("encoding", "newline", "errors"))
-                or is_path(func.value)):
+                or is_path(func.value, scope_of(node))):
             # Path(...).open() (text by default); a mode string or a text
             # keyword also marks a file open. Other .open() calls (QBuffer,
             # urllib openers, webbrowser, dialogs) take none of these.
@@ -361,11 +437,19 @@ def _is_test_file(name):
                                                       ".test.js"))
 
 
+# Folders under src/ that are never scanned (a dotted folder such as .venv
+# is skipped too).
+_SKIP_PYTHON_DIRS = {"__pycache__", "venv", "env", "build", "dist",
+                     "node_modules", "site-packages"}
+
+
 def _python_files():
     """src/ and its subfolders, tools/*.py, and the scripts at the top."""
     for root, dirs, files in os.walk(SRC_DIR):
+        # Local virtualenvs and build output are not our sources.
         dirs[:] = sorted(d for d in dirs
-                         if d != "__pycache__" and not d.startswith("."))
+                         if d not in _SKIP_PYTHON_DIRS
+                         and not d.startswith("."))
         for name in sorted(files):
             yield os.path.join(root, name)
     tools = os.path.join(REPO_DIR, "tools")
@@ -534,7 +618,7 @@ _SWIFT_ENCODING = re.compile(
 _SWIFT_ENCODING_VALUE = re.compile(
     r"\b(encoding|using)\s*:\s*([A-Za-z_][\w.]*)")
 _SWIFT_ENCODING_TYPES = {"String.Encoding", "NSString.Encoding", "UInt",
-                         "NSStringEncoding"}
+                         "NSStringEncoding", "Encoding"}
 # String(decoding:as:) and friends name their codec as a type.
 _SWIFT_DECODING_CALL = re.compile(
     r"\b(String|NSString)\s*\(\s*(decoding|validating)\s*:|"
@@ -758,6 +842,76 @@ class TestDesktopUtf8Guard(_GuardCase):
             "zipfile.ZipFile(Path(p)).open(name)\n"
             "dialog.open()\n"
             "webbrowser.open(Path(p).as_uri())\n"), [])
+
+    def test_path_names_are_scoped_per_function(self):
+        # The same name is a Path in one function and a QFile in another:
+        # only the Path's open() is a text file.
+        self.assertEqual(self.scan(
+            "def a(p):\n    f = Path(p)\n    return f.name\n"
+            "def b(p, mode):\n    f = QFile(p)\n    f.open(mode)\n"), [])
+        self.assertFlags(self.scan(
+            "def a(p):\n    f = QFile(p)\n    return f\n"
+            "def b(p, mode):\n    f = Path(p)\n    f.open(mode)\n"),
+            "bad.py", 6, "not a literal")
+        # A module-level path is seen inside a function that does not
+        # rebind it, but not inside one that does.
+        self.assertFlags(self.scan(
+            "out = Path(d)\ndef write():\n    out.open()\n"),
+            "bad.py", 3, "without an encoding")
+        self.assertEqual(self.scan(
+            "out = Path(d)\ndef write(out):\n    out.open()\n"), [])
+        # A class attribute is not seen by the methods (as in Python).
+        self.assertEqual(self.scan(
+            "class C:\n    f = Path(d)\n    def m(self, f):\n"
+            "        f.open()\n"), [])
+
+    def test_flags_annotated_and_iterated_paths(self):
+        self.assertFlags(self.scan("p: Path = make()\np.open()\n"),
+                         "bad.py", 2, "without an encoding")
+        self.assertFlags(self.scan(
+            "from pathlib import PurePath\nq: PurePath = x\nq.open('w')\n"),
+            "bad.py", 3, "text mode")
+        self.assertFlags(self.scan(
+            "def f(p: pathlib.Path):\n    with p.open() as fh:\n"
+            "        pass\n"), "bad.py", 2, "without an encoding")
+        self.assertFlags(self.scan(
+            "for p in Path(d).iterdir():\n    p.open()\n"),
+            "bad.py", 2, "without an encoding")
+        self.assertFlags(self.scan(
+            "base = Path(d)\ntexts = [q.open() for q in base.glob('*.txt')]\n"),
+            "bad.py", 2, "without an encoding")
+        self.assertEqual(self.scan(
+            "p: Path = make()\np.open(encoding='utf-8')\n"
+            "q: QFile = make()\nq.open()\n"
+            "def f(p: int):\n    p.open()\n"
+            "for p in Path(d).iterdir():\n    p.open('rb')\n"
+            "for item in widgets:\n    item.open()\n"
+            "for name in Path(d).read_text(encoding='utf-8').split():\n"
+            "    name.open()\n"), [])
+
+    def test_skips_virtualenv_and_build_folders(self):
+        import sys
+        import tempfile
+        from unittest import mock
+        module = sys.modules[__name__]
+        with tempfile.TemporaryDirectory() as repo:
+            src = os.path.join(repo, "src")
+            for folder in ("pkg", "venv", ".venv", "env", "build", "dist",
+                           "__pycache__", "node_modules"):
+                os.makedirs(os.path.join(src, folder))
+                with open(os.path.join(src, folder, "bad.py"), "w",
+                          encoding="utf-8") as fh:
+                    fh.write("open(path, 'w')\n")
+            with mock.patch.object(module, "SRC_DIR", src), \
+                    mock.patch.object(module, "REPO_DIR", repo):
+                scanned = [os.path.relpath(path, repo)
+                           for path in module._python_files()
+                           if os.path.isfile(path)]
+                findings = module.scan_python_tree()
+        self.assertEqual(scanned, [os.path.join("src", "pkg", "bad.py")])
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith(
+            os.path.join("src", "pkg", "bad.py") + ":1: "), findings)
 
     def test_flags_text_tempfiles_wrappers_and_log_files(self):
         self.assertFlags(self.scan(
@@ -993,6 +1147,17 @@ class TestIosUtf8Guard(_GuardCase):
             "let s = String(data: data, encoding: String.Encoding.utf8)\n"
             "func load(encoding: String.Encoding) {}\n"
             "let sorted = items.sorted(using: comparator)\n"), [])
+
+    def test_encoding_parameter_declarations_are_not_flagged(self):
+        # Inside "extension String", the type is just Encoding.
+        self.assertEqual(self.scan(
+            "extension String {\n"
+            "    func bytes(encoding: Encoding) -> Data? { nil }\n"
+            "    init?(raw: Data, encoding: Encoding = .utf8) { return nil }\n"
+            "}\n"), [])
+        self.assertFlags(self.scan(
+            "let s = String(data: d, encoding: Encoding.ascii)\n"),
+            "Bad.swift", 1, "encoding: Encoding.ascii")
 
     def test_flags_decoding_as_other_unicode_forms(self):
         self.assertFlags(self.scan(
