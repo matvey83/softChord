@@ -9350,16 +9350,16 @@ class TestUtf8CopyAndExport(unittest.TestCase):
             doc.close()
 
     def _assert_pdf_has_text(self, path, expected):
-        # On Windows CI, QtPdf's getAllText may return "" for these PDFs, so
-        # there is nothing to check. Skip only then, and only for a PDF that
-        # has at least one page, so an empty PDF still fails. Any non-empty
-        # text that lacks `expected` still fails on every platform, except
-        # the offscreen-Qt column-by-column artifact (DECISIONS.md, PR #22).
+        # Every platform must extract text from these PDFs, and that text
+        # must contain `expected`; an empty PDF or empty text fails. Only on
+        # Windows with offscreen Qt (the CI setup) the text may instead be
+        # the column-by-column artifact described in
+        # `_offscreen_windows_pdf_letters` (DECISIONS.md, PR #22). Offscreen
+        # Qt loads the system fonts there, so the PDF has a text layer and
+        # the empty-text skip from PR #21 no longer applies.
         pages, text = self._pdf_text(path)
         self.assertGreaterEqual(pages, 1)
-        if sys.platform == "win32" and text == "":
-            self.skipTest("QtPdf extracts no text from PDFs on Windows; "
-                          "PDF Unicode text is verified on Linux/macOS only")
+        self.assertNotEqual(text, "", "QtPdf extracted no text from the PDF")
         if (sys.platform == "win32" and expected not in text
                 and QtGui.QGuiApplication.platformName() == "offscreen"):
             letters = _offscreen_windows_pdf_letters(text)
