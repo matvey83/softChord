@@ -9017,7 +9017,7 @@ class TestNormalizeLineEndings(unittest.TestCase):
         self.assertEqual(normalize_line_endings("a\r\rb"), "a\n\nb")
 
 
-def _offscreen_windows_pdf_letters(text):
+def _offscreen_windows_pdf_letters(text, expected):
     """The lyric letters of text that offscreen Qt's Windows PDF made, or None.
 
     Offscreen Qt's FreeType engine writes widths of about 17 em for the
@@ -9028,18 +9028,56 @@ def _offscreen_windows_pdf_letters(text):
     corrected, the same PDF extracts "Привет café" per line. The app runs on
     the native platform, so this is a test-platform artifact (DECISIONS.md).
 
-    Only that exact shape is accepted: every non-blank line is one character,
-    and the characters come in identical pairs (one per lyric line). Then the
-    letters are every second character. Anything else, such as letters out of
-    order, a line with several characters, a letter without its twin, or
-    missing text, gives None, so the caller fails on it.
+    Each non-blank line is classified after strip():
+    - A line of only control characters and/or whitespace (for example
+      "\x01\x01") is ignored.
+    - A multi-character line must appear verbatim, after strip, in
+      `expected` (the song-number/key header and the chord line on
+      Windows CI). It is kept as-is and never collapsed.
+    - Single-character lines must come in identical consecutive pairs
+      (the column-by-column artifact). The letters are every second
+      character of those pairs.
+    Anything else, including no paired single-character line, returns
+    None, so the caller fails on it.
+
+    Expected lyric letters are what remains of `expected` after each
+    accepted multi-character line is removed once, with whitespace
+    then removed. They must equal the reassembled letters exactly.
     """
-    chars = [line.strip() for line in text.splitlines() if line.strip()]
-    if not chars or len(chars) % 2 or any(len(c) != 1 for c in chars):
+    lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if all(ch.isspace() or unicodedata.category(ch)[0] == "C"
+               for ch in stripped):
+            continue
+        lines.append(stripped)
+
+    letters = []
+    remaining = expected
+    has_pair = False
+    i = 0
+    while i < len(lines):
+        item = lines[i]
+        if len(item) == 1:
+            if i + 1 >= len(lines) or lines[i + 1] != item:
+                return None
+            letters.append(item)
+            has_pair = True
+            i += 2
+        else:
+            if item not in remaining:
+                return None
+            remaining = remaining.replace(item, "", 1)
+            i += 1
+
+    if not has_pair:
         return None
-    if any(chars[i] != chars[i + 1] for i in range(0, len(chars), 2)):
+    assembled = "".join(letters)
+    if assembled != "".join(remaining.split()):
         return None
-    return "".join(chars[::2])
+    return assembled
 
 
 class TestOffscreenWindowsPdfArtifact(unittest.TestCase):
@@ -9048,16 +9086,16 @@ class TestOffscreenWindowsPdfArtifact(unittest.TestCase):
     def test_accepts_the_two_line_column_reading(self):
         letters = [c for c in "Привет café" if c != " "]
         text = "".join(c + "\r\n" + c + "\r\n" for c in letters)
-        self.assertEqual(_offscreen_windows_pdf_letters(text),
+        self.assertEqual(_offscreen_windows_pdf_letters(text, "Привет café"),
                          "Приветcafé")
 
     def test_blank_and_space_lines_are_ignored(self):
         text = "П\r\nП\r\n \r\n \r\nр\r\nр\r\n\r\n"
-        self.assertEqual(_offscreen_windows_pdf_letters(text), "Пр")
+        self.assertEqual(_offscreen_windows_pdf_letters(text, "Пр"), "Пр")
 
     def test_repeated_letters_in_the_lyric_are_kept(self):
         text = "".join(c + "\n" + c + "\n" for c in "aab")
-        self.assertEqual(_offscreen_windows_pdf_letters(text), "aab")
+        self.assertEqual(_offscreen_windows_pdf_letters(text, "aab"), "aab")
 
     def test_rejects_anything_else(self):
         for text in ("", "   \r\n", "Привет café", "Привет\r\nПривет",
@@ -9065,7 +9103,42 @@ class TestOffscreenWindowsPdfArtifact(unittest.TestCase):
                      "П\r\nр\r\nП\r\nр\r\n",  # lines not in pairs
                      "П\r\nП\r\nрр\r\nрр\r\n"):  # a line of two letters
             with self.subTest(text=text):
-                self.assertIsNone(_offscreen_windows_pdf_letters(text))
+                self.assertIsNone(_offscreen_windows_pdf_letters(
+                    text, "Привет café"))
+
+    # The exact QtPdf text of the two Windows export tests in Build run
+    # 47974159436 at c659107, windows-latest, offscreen Qt.
+    WINDOWS_CI_PDF_TEXT = (
+        "1 Key: C\r\nAm C\r\n"
+        "П\r\nП\r\nр\r\nр\r\nи\r\nи\r\nв\r\nв\r\n"
+        "е\r\nе\r\nт\r\nт\r\nc\r\nc\r\na\r\na\r\n"
+        "f\r\nf\r\né\r\né\r\n\x01\x01")
+
+    def test_accepts_the_windows_ci_text(self):
+        expected = "1 Key: C\nAm C\nПривет café"
+        self.assertEqual(
+            _offscreen_windows_pdf_letters(self.WINDOWS_CI_PDF_TEXT, expected),
+            "Приветcafé")
+
+    def test_rejects_a_multi_char_line_not_in_expected(self):
+        text = "HELLO THERE\r\n" + self.WINDOWS_CI_PDF_TEXT
+        expected = "1 Key: C\nAm C\nПривет café"
+        self.assertIsNone(_offscreen_windows_pdf_letters(text, expected))
+
+    def test_rejects_an_odd_or_unpaired_single_char(self):
+        expected = "Привет café"
+        self.assertIsNone(_offscreen_windows_pdf_letters(
+            "П\r\nП\r\nр", expected))
+        self.assertIsNone(_offscreen_windows_pdf_letters(
+            "П\r\nр\r\nП\r\nр\r\n", expected))
+
+    def test_rejects_control_only_text(self):
+        expected = "Привет café"
+        self.assertIsNone(_offscreen_windows_pdf_letters("\x01\x01", expected))
+        self.assertIsNone(_offscreen_windows_pdf_letters(
+            "\x01\r\n\x01\r\n", expected))
+        self.assertIsNone(_offscreen_windows_pdf_letters(
+            "\x01\x01\r\n  \r\n", expected))
 
 
 class TestUtf8CopyAndExport(unittest.TestCase):
@@ -9400,10 +9473,18 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         self.assertNotEqual(text, "", "QtPdf extracted no text from the PDF")
         if (sys.platform == "win32" and expected not in text
                 and QtGui.QGuiApplication.platformName() == "offscreen"):
-            letters = _offscreen_windows_pdf_letters(text)
+            # This test song's offscreen Windows PDF also has the
+            # song-number/key header and the chord line as multi-character
+            # lines (Build run 47974159436). They belong in the helper's
+            # expected text so they are checked and not collapsed.
+            helper_expected = "1 Key: C\nAm C\n" + expected
+            letters = _offscreen_windows_pdf_letters(text, helper_expected)
             if letters is not None:
-                text = letters
-                expected = "".join(expected.split())
+                # Expected lyric letters: the caller's expected string
+                # with whitespace removed. Keep this exact-text check at
+                # the call site (the helper has already required it).
+                self.assertEqual(letters, "".join(expected.split()))
+                return
         self.assertIn(expected, text)
 
     # The emoji is not checked in PDFs: it is drawn from a color bitmap font
