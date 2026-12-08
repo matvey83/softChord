@@ -29,6 +29,15 @@ import re
 import types
 import unicodedata
 
+# Offscreen Qt on Windows (the CI test platform) loads fonts only from
+# QT_QPA_FONTDIR, by default <Qt>/lib/fonts, which the PyQt6 wheel does not
+# ship. With no fonts every character is drawn as a box of the same width, so
+# chord placement and toolbar widths are measured wrong. Use the system fonts.
+# The native Windows platform lists the installed fonts and ignores this.
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
+
 from PyQt6 import QtCore, QtGui, QtWidgets, QtPrintSupport
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
@@ -2786,6 +2795,16 @@ class TestSongMetadataAndSongbookOps(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertEqual(self.app.current_song.title, previous)
 
+
+    # SQLite on Windows opens the songbook without FILE_SHARE_DELETE, so no
+    # program can rename or replace it while it is open (WinError 32), and
+    # SQLITE_READONLY_DBMOVED, which reopen() handles, comes only from the
+    # Unix VFS. The case these tests cover cannot happen on Windows.
+    _REPLACED_FILE_SKIP = unittest.skipIf(
+        sys.platform == "win32",
+        "an open songbook cannot be replaced on Windows")
+
+    @_REPLACED_FILE_SKIP
     def test_title_edit_reopens_a_replaced_songbook_file(self):
         path = self.app.current_songbook_filename
         replaced = path + ".replaced"
@@ -2810,6 +2829,7 @@ class TestSongMetadataAndSongbookOps(unittest.TestCase):
             old.close()
         self.assertEqual(old_title, "Test Song")
 
+    @_REPLACED_FILE_SKIP
     def test_store_write_saves_to_the_replaced_songbook_file(self):
         path = self.app.current_songbook_filename
         song_id = self.app.current_song.id
@@ -2933,15 +2953,23 @@ class TestMoreAppOperations(unittest.TestCase):
 
     # --- Songbook file operations (dialogs heavily mocked) ---
     def test_new_songbook_creates_tables(self):
-        # Mock the save dialog to return a fake path
+        # The save dialog answers a new file in a temp folder ("/tmp" is
+        # not a folder on Windows).
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.addCleanup(self.app.setCurrentSongbook, None)
+        path = os.path.join(folder, "test_new.songbook")
         original_get_save = QtWidgets.QFileDialog.getSaveFileName
         QtWidgets.QFileDialog.getSaveFileName = staticmethod(
-            lambda *a, **k: ("/tmp/test_new.songbook", ""))
+            lambda *a, **k: (path, ""))
 
         try:
             self.app.newSongbook()
             # After newSongbook, curs should be set and tables should exist
             self.assertIsNotNone(self.app.curs)
+            self.assertEqual(os.path.abspath(
+                self.app.current_songbook_filename), os.path.abspath(path))
+            self.assertTrue(os.path.isfile(path))
             tables = [
                 row[0] for row in self.app.curs.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")
@@ -4400,7 +4428,8 @@ class TestLinuxFileAssociation(unittest.TestCase):
         self.assertIn('Exec="/a\\\\$b\\\\"c\\\\\\\\d%%e" %f', odd)
 
     def test_mime_type_is_the_one_the_other_apps_use(self):
-        with open(os.path.join(self.data, "softchord-mime.xml")) as f:
+        with open(os.path.join(self.data, "softchord-mime.xml"),
+                  encoding="utf-8") as f:
             xml = f.read()
         self.assertIn('<mime-type type="application/x-softchord-songbook">',
                       xml)
@@ -4417,8 +4446,16 @@ class TestLinuxFileAssociation(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(config, "mimeapps.list")))
         desktop = os.path.join(self.tmp, "applications",
                                softchord.LINUX_DESKTOP_ID)
-        with open(desktop) as f:
-            self.assertIn('Exec="/opt/softChord.AppImage" %f', f.read())
+        # Exec gets the absolute path: "/opt/softChord.AppImage" on Linux
+        # and macOS, D:\opt\softChord.AppImage when the tests run on
+        # Windows. Each backslash is written as four (the Desktop Entry
+        # quoting rule, then the string rule).
+        exec_path = os.path.abspath("/opt/softChord.AppImage")
+        if os.sep == "/":
+            self.assertEqual(exec_path, "/opt/softChord.AppImage")
+        with open(desktop, encoding="utf-8") as f:
+            self.assertIn('Exec="%s" %%f' % exec_path.replace("\\", "\\" * 4),
+                          f.read())
         for path in (("mime", "packages", "softchord.xml"),
                      ("icons", "hicolor", "256x256", "apps", "softchord.png")):
             self.assertTrue(os.path.isfile(os.path.join(self.tmp, *path)))
@@ -5862,6 +5899,18 @@ class TestChordOverLyricPlacement(unittest.TestCase):
         self.assertIs(song.session, self.app.session)
         self.assertNotIsInstance(song.session, QtWidgets.QApplication)
         self.assertIs(self.app.editor.app, self.app.session)
+
+    def test_text_is_measured_with_real_fonts(self):
+        # Proportional detection and chord placement measure the lyric
+        # font. With no fonts loaded (offscreen Qt on Windows without
+        # QT_QPA_FONTDIR) every glyph is a box of one width, a space as wide
+        # as a letter, and the tests below fail on wrong columns instead.
+        self.assertTrue(QtGui.QFontDatabase.families(),
+                        "Qt found no fonts; set QT_QPA_FONTDIR")
+        metrics = self.app.lyrics_font_metrics
+        self.assertLess(metrics.horizontalAdvance(" "),
+                        metrics.horizontalAdvance("Ш"),
+                        "the lyric font has one width for every character")
 
     def test_kosari_is_proportional_and_chords_sit_on_words(self):
         lines, proportional = self._parse(KOSARI_TEXT)
@@ -7914,6 +7963,14 @@ class TestBriefNotes(unittest.TestCase):
         self.assertEqual(note.geometry().bottom(), at.bottom())
 
 
+def _native_chords_shortcut(ui):
+    """The Chords shortcut as the toolbar tooltip writes it: ⌘K on macOS."""
+    text = ui.actionChordEditorMode.shortcut().toString(
+        QtGui.QKeySequence.SequenceFormat.NativeText)
+    assert text == ("⌘K" if sys.platform == "darwin" else "Ctrl+K"), text
+    return text
+
+
 class TestSaveAndDiscard(unittest.TestCase):
     """The open song is one draft until Save, Discard, or leaving it."""
 
@@ -8021,7 +8078,9 @@ class TestSaveAndDiscard(unittest.TestCase):
         for action in toolbar.toolbarActions():
             if action in toolbar._icons:
                 self.assertFalse(action.icon().isNull(), action.objectName())
-        self.assertIn(ui.actionChordEditorMode.shortcut().toString(),
+        # The tooltip shows the shortcut as the platform writes it (⌘K on a
+        # Mac, Ctrl+K elsewhere), not the portable "Ctrl+K".
+        self.assertIn(_native_chords_shortcut(ui),
                       ui.actionChordEditorMode.toolTip())
         self.assertEqual(ui.actionZoomActual.shortcut().toString(), "Ctrl+0")
         self.assertFalse(hasattr(ui, "zoom_slider"))
@@ -8092,29 +8151,56 @@ class TestSaveAndDiscard(unittest.TestCase):
         switch = box(ui.actionChordEditorMode)
         finish, chords = box(toolbar.save), box(toolbar.chord_edit)
         widest = toolbar.widestRowWidth()
-        left = flow.contentsMargins().left()
+        margins = flow.contentsMargins()
+        left = margins.left()
+        hint = lambda box: flow.itemAt(flow.indexOf(box)).sizeHint().width()
         modes = ((self.app.chordEditorSelected, "chords"),
                  (self.app.lyricEditorSelected, "text"))
         for start, mode in modes:
             start()
+            # The widths come from the buttons, which depend on the font
+            # (DejaVu Sans on Ubuntu makes the switch about 156 px).
+            # switch_row: the switch and the chord group just fit on a row.
+            switch_row = (left + hint(switch) + flow.spacing() + hint(chords)
+                          + margins.right())
+            self.assertLess(switch_row, widest - 1, mode)
             # One short of the widest segment: the switch starts row 2 even
             # where this segment's buttons would all fit on one row.
-            for width in (widest - 1, 520, 400):
+            for width in (widest - 1, (widest + switch_row) // 2, switch_row):
                 flow.setGeometry(QtCore.QRect(0, 0, width,
                                               flow.heightForWidth(width)))
-                self.assertEqual(switch.geometry().x(), left, (mode, width))
+                where = (mode, width, switch_row)
+                self.assertEqual(switch.geometry().x(), left, where)
                 self.assertGreater(switch.geometry().y(), zoom.geometry().y(),
-                                   (mode, width))
+                                   where)
                 self.assertEqual(chords.geometry().y(),
-                                 switch.geometry().y(), (mode, width))
-            flow.setGeometry(QtCore.QRect(0, 0, 150, flow.heightForWidth(150)))
+                                 switch.geometry().y(), where)
+            # One pixel narrower, the chord group moves whole to the next row.
+            width = switch_row - 1
+            flow.setGeometry(QtCore.QRect(0, 0, width,
+                                          flow.heightForWidth(width)))
+            self.assertEqual(chords.geometry().x(), left, (mode, width))
+            self.assertGreater(chords.geometry().y(), switch.geometry().y(),
+                               (mode, width))
+            # The narrowest the toolbar gets is its widest group (the layout's
+            # minimum width): every group is then on a row of its own, inside
+            # the area, and nothing sticks out.
+            narrow = flow.minimumSize().width()
+            self.assertEqual(narrow, left + max(
+                hint(box) for box in toolbar.findChildren(QtWidgets.QWidget)
+                if box.parentWidget() is toolbar and not box.isHidden()
+                and not box.property("separator")) + margins.right(), mode)
+            flow.setGeometry(QtCore.QRect(0, 0, narrow,
+                                          flow.heightForWidth(narrow)))
             self.assertEqual(switch.geometry().x(), left, mode)
             for w in toolbar.findChildren(QtWidgets.QWidget):
                 if (w.parentWidget() is toolbar and not w.isHidden()
                         and w.geometry().right() >= 0):
-                    self.assertLessEqual(w.geometry().right(), 149, mode)
-            self.assertEqual(flow.heightForWidth(150),
-                             toolbar.heightForWidth(150), mode)
+                    self.assertLessEqual(w.geometry().right(),
+                                         narrow - margins.right() - 1,
+                                         (mode, narrow, w.objectName()))
+            self.assertEqual(flow.heightForWidth(narrow),
+                             toolbar.heightForWidth(narrow), mode)
         self.add_chord_edit()
         flow.setGeometry(QtCore.QRect(0, 0, widest - 1,
                                       flow.heightForWidth(widest - 1)))
@@ -8141,7 +8227,7 @@ class TestSaveAndDiscard(unittest.TestCase):
         ui = self.app.ui
         chords = ui.actionChordEditorMode.toolTip()
         self.assertTrue(chords.startswith("<qt>Chords"))
-        self.assertIn(ui.actionChordEditorMode.shortcut().toString(), chords)
+        self.assertIn(_native_chords_shortcut(ui), chords)
         self.assertIn("<br><br><b>To add a new chord:</b><br>", chords)
         self.assertIn("To delete a chord:", chords)
         self.assertNotIn("Edit Chords", chords)
@@ -8931,6 +9017,23 @@ class TestNormalizeLineEndings(unittest.TestCase):
         self.assertEqual(normalize_line_endings("a\r\rb"), "a\n\nb")
 
 
+def _offscreen_windows_pdf_letters(text):
+    """Text extracted from a PDF that offscreen Qt wrote on Windows, as its
+    letters in order: whitespace removed and each run of one letter cut to one.
+
+    Offscreen Qt's FreeType engine writes widths of about 17 em for the
+    Segoe UI Emoji glyph into the PDF (/W [16963 8148]; the native Windows
+    platform writes [646 1373]). The glyphs are placed exactly as with the
+    native platform, but QtPdf then reads the two identical lyric lines
+    column by column ("П\r\nП\r\nр\r\nр..."). With only those widths
+    corrected, the same PDF extracts "Привет café" per line. The app runs on
+    the native platform, so this is a test-platform artifact (DECISIONS.md).
+    """
+    letters = [c for c in text if not c.isspace()]
+    return "".join(c for i, c in enumerate(letters)
+                   if i == 0 or c != letters[i - 1])
+
+
 class TestUtf8CopyAndExport(unittest.TestCase):
     """Every copy and export path keeps UTF8_SAMPLE as UTF-8 and reads back."""
 
@@ -9213,17 +9316,20 @@ class TestUtf8CopyAndExport(unittest.TestCase):
             doc.close()
 
     def _assert_pdf_has_text(self, path, expected):
-        # On Windows CI, QtPdf's getAllText returns "" for these PDFs; the
-        # cause is not determined (the PDF may have no text layer). Skip only
-        # then, and only for a PDF that has at least one page, so an empty
-        # PDF still fails. Any non-empty text that lacks `expected` still
-        # fails on every platform.
+        # On Windows CI, QtPdf's getAllText may return "" for these PDFs, so
+        # there is nothing to check. Skip only then, and only for a PDF that
+        # has at least one page, so an empty PDF still fails. Any non-empty
+        # text that lacks `expected` still fails on every platform, except
+        # the offscreen-Qt column-by-column artifact (DECISIONS.md, PR #22).
         pages, text = self._pdf_text(path)
         self.assertGreaterEqual(pages, 1)
         if sys.platform == "win32" and text == "":
-            self.skipTest("QtPdf getAllText returns no text on Windows "
-                          "(cause not determined); PDF Unicode text is "
-                          "checked only where it extracts text (Linux CI)")
+            self.skipTest("QtPdf extracts no text from PDFs on Windows; "
+                          "PDF Unicode text is verified on Linux/macOS only")
+        if (sys.platform == "win32" and expected not in text
+                and QtGui.QGuiApplication.platformName() == "offscreen"):
+            text = _offscreen_windows_pdf_letters(text)
+            expected = _offscreen_windows_pdf_letters(expected)
         self.assertIn(expected, text)
 
     # The emoji is not checked in PDFs: it is drawn from a color bitmap font
