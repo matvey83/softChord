@@ -9226,6 +9226,44 @@ class TestUtf8CopyAndExport(unittest.TestCase):
         self.assertEqual(second, first)
         self.assertNotIn(b"\r\r", second)
 
+    def _three_export_import_rounds(self, suffix, export, import_, titles):
+        """Export, import the file as a new song, and repeat, three times.
+
+        Every round must write the same bytes and store the same text and
+        chords, so nothing drifts (a \\r, a blank line, a changed letter or
+        chord) from one round to the next. `titles` are the stored titles
+        expected after each round.
+        """
+        rounds = []
+        for number, title in enumerate(titles, 1):
+            path = os.path.join(self.dir, "round%d%s" % (number, suffix))
+            export(path)
+            with open(path, "rb") as fh:
+                rounds.append(fh.read())
+            import_(path)
+            # The import selects the new song, so the next round exports the
+            # imported copy, not the original.
+            self.assertNotEqual(self.app.current_song.id, 0)
+            self.assertEqual(self._last_song(),
+                             (title, self.lyrics, [(0, "Am"), (7, "C")]))
+        self.assertEqual(len(rounds), 3)
+        self.assertEqual(rounds[1], rounds[0])
+        self.assertEqual(rounds[2], rounds[0])
+        self.assertNotIn(b"\r\r", rounds[2])
+
+    def test_three_text_export_import_rounds_are_stable(self):
+        # A text file has no title, so the import names the song after the
+        # file.
+        self._three_export_import_rounds(
+            ".txt", self.app.exportToText,
+            lambda path: self.app.importTextFiles([path]),
+            ["round1", "round2", "round3"])
+
+    def test_three_chordpro_export_import_rounds_are_stable(self):
+        self._three_export_import_rounds(
+            ".chordpro", self.app.exportToChordPro,
+            self.app.importFromChordPro, [UTF8_SAMPLE] * 3)
+
     def test_imported_crlf_and_cr_files_store_no_cr(self):
         second_line = "G"
         for name, eol in (("crlf", "\r\n"), ("cr", "\r"), ("lf", "\n")):
