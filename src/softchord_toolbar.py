@@ -48,6 +48,31 @@ from PyQt6.QtSvg import QSvgRenderer
 
 ICON_SIZE = 22
 
+# Save is filled like web/iOS #edit-save: the palette accent, or #007aff with
+# white text when the palette pair is too low in contrast to read.
+SAVE_FALLBACK = ("#007aff", "#ffffff")
+SAVE_MIN_CONTRAST = 3.0
+
+
+def contrast_ratio(one, two):
+    """WCAG contrast ratio of two QColors (1 to 21)."""
+    def luminance(color):
+        def channel(value):
+            value /= 255.0
+            return (value / 12.92 if value <= 0.03928
+                    else ((value + 0.055) / 1.055) ** 2.4)
+        return (0.2126 * channel(color.red()) + 0.7152 * channel(color.green())
+                + 0.0722 * channel(color.blue()))
+    high, low = sorted((luminance(one), luminance(two)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def save_colors(accent, on_accent):
+    """(fill, text) for the dirty Save button."""
+    if contrast_ratio(accent, on_accent) >= SAVE_MIN_CONTRAST:
+        return accent, on_accent
+    return tuple(QtGui.QColor(name) for name in SAVE_FALLBACK)
+
 # How-to text under the Chords and Lyrics segment tooltips.
 CHORDS_HELP = (
     '<b>To add a new chord:</b><br>Press on a lyrics letter to select it, '
@@ -454,6 +479,7 @@ class SongToolbar(QtWidgets.QWidget):
             border = window.lighter(170) if dark else window.darker(118)
             accent = palette.color(QtGui.QPalette.ColorRole.Highlight)
             on_accent = palette.color(QtGui.QPalette.ColorRole.HighlightedText)
+            save, on_save = save_colors(accent, on_accent)
             self.setStyleSheet("""
 QFrame#song_toolbar_separator { background: %(border)s; border: 0; }
 #song_toolbar QToolButton { border: 1px solid transparent;
@@ -479,10 +505,18 @@ QFrame#song_toolbar_separator { background: %(border)s; border: 0; }
     background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; }
 #song_toolbar QToolButton:disabled { background: transparent;
     border-color: transparent; }
-#song_toolbar QToolButton#song_toolbar_actionSaveEditTool { color: %(accent)s;
+#song_toolbar QToolButton#song_toolbar_actionSaveEditTool {
+    background: %(save)s; color: %(on_save)s; border-color: %(save)s;
     font-weight: 600; }
+#song_toolbar QToolButton#song_toolbar_actionSaveEditTool:pressed {
+    background: %(save_down)s; border-color: %(save_down)s; }
+#song_toolbar QToolButton#song_toolbar_actionSaveEditTool:disabled {
+    background: transparent; border-color: transparent; color: %(text)s;
+    font-weight: normal; }
 """ % {"size": BUTTON_SIZE, "hover": hover.name(), "border": border.name(),
-       "accent": accent.name(), "on_accent": on_accent.name()})
+       "accent": accent.name(), "on_accent": on_accent.name(),
+       "save": save.name(), "on_save": on_save.name(),
+       "save_down": save.darker(115).name(), "text": text.name()})
         finally:
             self._restyling = False
 

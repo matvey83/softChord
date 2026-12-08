@@ -254,3 +254,12 @@ This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and t
 - Both exports open with `newline=''`. The text already has `\r\n` (`getAsText`, and ChordPro adds it), so the default newline would write `\r\r\n` on Windows. The bytes are now the same on every OS, and the tests compare them exactly.
 - The legacy text import's fallback order (utf-8-sig, cp1250, cp1252, latin-1) is unchanged. Its cp1251 limit is in `KNOWN_ISSUES.md`.
 - `src/test_utf8_guards.py` scans the source instead of running every path. It runs inside `python test_song.py`. Its blind spots are listed in `KNOWN_ISSUES.md`. A real exception goes in an allowlist with the file, the exact snippet and the reason.
+
+## 2026-12-07 — Desktop Save is a filled accent button
+
+- The owner chose to make the desktop toolbar's Save a filled blue button, like the web and iOS Save (`#edit-save`: `#007aff` fill, white text, semibold). Before this, desktop Save had an accent-colored label and bold text, but no fill.
+- The fill is the palette's Highlight color and the label is HighlightedText. These are the same palette roles the toolbar already uses for the selected Chords/Lyrics segment, so Save follows the system accent and dark mode, as the other toolbar colors do.
+- If that pair's contrast is below 3:1 (WCAG for large text and UI parts), Save uses `#007aff` with white text instead, which is web's color (contrast about 4:1).
+- While Save is pressed it gets 15% darker. The disabled rule keeps it plain, but Save is hidden while the draft is clean, so this only matters if it is shown while disabled.
+- Discard, and when Save and Discard show (only while the draft is dirty), are unchanged. Web and iOS are unchanged.
+- `TestSaveFilledButton` in `src/test_song.py` grabs the button on the Linux offscreen platform with light and dark palettes. Native macOS and Windows rendering was not checked.
