@@ -9535,6 +9535,107 @@ class TestUtf8CopyAndExport(unittest.TestCase):
                 self.assertEqual(bytes(out), UTF8_SAMPLE.encode("utf-8"))
 
 
+class TestIosSongbookDocumentType(unittest.TestCase):
+    """The iOS app declares the same .songbook type as the desktop.
+
+    The iOS Info.plist is checked here on every desktop CI runner, because the
+    iOS job only builds it. The UTI, extension and MIME type must match
+    softchord.spec (macOS) and packaging/linux (Linux)."""
+
+    REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    IOS_PLIST = os.path.join(REPO, "SoftChord", "SoftChord", "Info.plist")
+    IOS_SESSION = os.path.join(REPO, "SoftChord", "SoftChord", "SongbookSession.swift")
+
+    @classmethod
+    def _spec_info_plist(cls):
+        import ast
+        path = os.path.join(cls.REPO, "softchord.spec")
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=path)
+        values = {}
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id in ("SONGBOOK_UTI", "info_plist")):
+                values[node.targets[0].id] = node.value
+        uti = ast.literal_eval(values["SONGBOOK_UTI"])
+
+        class Names(ast.NodeTransformer):
+            def visit_Name(self, name):
+                if name.id == "SONGBOOK_UTI":
+                    return ast.copy_location(ast.Constant(uti), name)
+                return ast.copy_location(ast.Constant("<%s>" % name.id), name)
+
+        info = ast.literal_eval(Names().visit(values["info_plist"]))
+        return uti, info
+
+    @classmethod
+    def _ios_info_plist(cls):
+        import plistlib
+        with open(cls.IOS_PLIST, "rb") as f:
+            return plistlib.load(f)
+
+    def test_ios_exports_the_desktop_songbook_type(self):
+        uti, spec = self._spec_info_plist()
+        self.assertEqual(uti, "com.matvey83.softchord.songbook")
+        ios = self._ios_info_plist()
+        [spec_type] = [t for t in spec["UTExportedTypeDeclarations"]
+                       if t["UTTypeIdentifier"] == uti]
+        ios_types = [t for t in ios["UTExportedTypeDeclarations"]
+                     if t["UTTypeIdentifier"] == uti]
+        self.assertEqual(len(ios_types), 1)
+        ios_type = ios_types[0]
+        self.assertEqual(ios_type["UTTypeConformsTo"], spec_type["UTTypeConformsTo"])
+        self.assertEqual(ios_type["UTTypeConformsTo"], ["public.data", "public.content"])
+        self.assertEqual(ios_type["UTTypeTagSpecification"],
+                         spec_type["UTTypeTagSpecification"])
+        self.assertEqual(ios_type["UTTypeTagSpecification"], {
+            "public.filename-extension": ["songbook"],
+            "public.mime-type": ["application/x-softchord-songbook"],
+        })
+        self.assertEqual(ios_type["UTTypeDescription"], spec_type["UTTypeDescription"])
+        self.assertNotIn("UTImportedTypeDeclarations", ios)
+
+    def test_ios_opens_songbooks_as_their_viewer(self):
+        uti, _spec = self._spec_info_plist()
+        ios = self._ios_info_plist()
+        documents = [d for d in ios["CFBundleDocumentTypes"]
+                     if d.get("LSItemContentTypes") == [uti]]
+        self.assertEqual(len(documents), 1)
+        document = documents[0]
+        # The iOS app never writes the file it opens (it reads a read-only
+        # copy), so it is a Viewer; the desktop app edits, so it is an Editor.
+        self.assertEqual(document["CFBundleTypeRole"], "Viewer")
+        self.assertEqual(document["LSHandlerRank"], "Owner")
+        self.assertEqual(document["CFBundleTypeName"], "SoftChord songbook")
+        # Files hands over the original, security-scoped URL; the session
+        # copies it as the file picker does.
+        self.assertIs(ios["LSSupportsOpeningDocumentsInPlace"], True)
+        # The login URL scheme is unchanged.
+        self.assertEqual(ios["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["softchord"])
+
+    def test_ios_and_linux_use_the_same_mime_type(self):
+        import xml.etree.ElementTree as ET
+        mime_xml = os.path.join(self.REPO, "packaging", "linux", "softchord-mime.xml")
+        ns = {"m": "http://www.freedesktop.org/standards/shared-mime-info"}
+        root = ET.parse(mime_xml).getroot()
+        [mime] = root.findall("m:mime-type", ns)
+        [glob] = mime.findall("m:glob", ns)
+        ios_type = self._ios_info_plist()["UTExportedTypeDeclarations"][0]
+        tags = ios_type["UTTypeTagSpecification"]
+        self.assertEqual(tags["public.mime-type"], [mime.get("type")])
+        self.assertEqual(glob.get("pattern"), "*." + tags["public.filename-extension"][0])
+
+    def test_ios_swift_constants_match_the_plist(self):
+        with open(self.IOS_SESSION, encoding="utf-8") as f:
+            swift = f.read()
+        uti, _spec = self._spec_info_plist()
+        self.assertIn('static let songbookTypeIdentifier = "%s"' % uti, swift)
+        self.assertIn('static let songbookFileExtension = "songbook"', swift)
+        self.assertIn(
+            'static let songbookMIMEType = "application/x-softchord-songbook"', swift)
+
+
 if __name__ == "__main__":
     # Qt can crash while Python shuts down after the tests (seen on macOS
     # and Linux), so exit with the test result before that can happen.

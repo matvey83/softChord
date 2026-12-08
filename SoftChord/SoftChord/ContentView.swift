@@ -19,6 +19,14 @@ struct ContentView: View {
     @State private var pendingLeave: PendingLeave?
     /// Open from Files… chosen on that prompt, waiting for it to dismiss.
     @State private var importerGate = SongbookImporterGate()
+    /// The open song pages. Cleared when a file from Files or AirDrop opens,
+    /// so the page of the previous songbook is not left on top.
+    @State private var path: [SongTitle] = []
+    /// Set while a file handed to the app asks Save / Don't Save / Cancel.
+    /// This alert is on the NavigationStack so it shows over a song page too.
+    @State private var pendingIncoming: PendingLeave?
+    @State private var incomingNoticeTitle: String?
+    @State private var incomingNoticeMessage: String?
 
     private struct PendingLeave {
         var change: SongbookChangeRequest
@@ -35,7 +43,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let errorMessage = session.loadError {
                     Text(errorMessage)
@@ -88,6 +96,110 @@ struct ContentView: View {
             ) { result in
                 handleImportedFile(result)
             }
+        }
+        // A .songbook from Files, AirDrop or Open in… (CFBundleDocumentTypes).
+        .onOpenURL { url in
+            requestIncoming(url)
+        }
+        // MIRRORED UI: the song page's Save / Don't Save / Cancel (SongLeavePrompt).
+        .alert(SongLeavePrompt.title(for: pendingIncoming?.songTitle ?? ""),
+               isPresented: incomingLeaveIsPresented,
+               presenting: pendingIncoming) { pending in
+            Button(SongLeavePrompt.Action.save.rawValue) {
+                resolveIncoming(.save, pending)
+            }
+            Button(SongLeavePrompt.Action.dontSave.rawValue, role: .destructive) {
+                resolveIncoming(.dontSave, pending)
+            }
+            Button(SongLeavePrompt.Action.cancel.rawValue, role: .cancel) {
+                resolveIncoming(.cancel, pending)
+            }
+        } message: { _ in
+            Text(SongLeavePrompt.message)
+        }
+        .alert(incomingNoticeTitle ?? "", isPresented: incomingNoticeIsPresented) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(incomingNoticeMessage ?? "")
+        }
+    }
+
+    /// A file the system handed the app. A dirty draft (published by an open
+    /// song page, or left on the list) is asked about first, the same as Open
+    /// from Files…; Cancel keeps the draft and the page. URLs that are not
+    /// files (softchord://) are ignored, as before.
+    private func requestIncoming(_ url: URL) {
+        guard let change = SongbookIncomingURL.change(for: url) else {
+            return
+        }
+        let unsaved = SongSessionEdits.unsavedDraft
+        switch session.request(change, dirty: unsaved != nil) {
+        case .ignore:
+            break
+        case .proceed(let change):
+            perform(change)
+        case .askToLeave(let change):
+            // A list prompt still up is cancelled; the newer file asks instead.
+            // The new alert is set on the next turn so the old one can go.
+            pendingLeave = nil
+            pendingIncoming = nil
+            let pending = PendingLeave(change: change, songTitle: unsaved?.title ?? "")
+            DispatchQueue.main.async {
+                pendingIncoming = pending
+            }
+        }
+    }
+
+    private func resolveIncoming(_ action: SongLeavePrompt.Action, _ pending: PendingLeave) {
+        pendingIncoming = nil
+        // Save unpublishes the draft before the open. Keep it so a failed
+        // open can put it back; the page is still dirty and the next
+        // switch or file should still ask.
+        let draftToRestore = action == .save ? SongSessionEdits.unsavedDraft : nil
+        guard let change = SongLeavePrompt.resolvingUnsavedDraft(
+            action, before: pending.change
+        ) else {
+            return
+        }
+        perform(change, restoreDraftIfOpenFails: draftToRestore)
+    }
+
+    private var incomingLeaveIsPresented: Binding<Bool> {
+        Binding(
+            get: { pendingIncoming != nil },
+            set: { isPresented in
+                if !isPresented {
+                    pendingIncoming = nil
+                }
+            })
+    }
+
+    private var incomingNoticeIsPresented: Binding<Bool> {
+        Binding(
+            get: { incomingNoticeTitle != nil },
+            set: { isPresented in
+                if !isPresented {
+                    incomingNoticeTitle = nil
+                    incomingNoticeMessage = nil
+                }
+            })
+    }
+
+    /// Open a file handed to the app. On success the previous songbook's song
+    /// page is closed. On failure the current songbook and page stay, and the
+    /// reason is shown over whatever is on screen. If Save had unpublished
+    /// the page's draft, that draft is put back so the next switch still asks.
+    private func openIncoming(
+        _ url: URL, restoreDraftIfOpenFails: SongSessionEdits.UnsavedDraft? = nil
+    ) {
+        if let failure = session.openIncomingFile(
+            url, restoreDraftIfOpenFails: restoreDraftIfOpenFails
+        ) {
+            incomingNoticeTitle = failure.title
+            incomingNoticeMessage = failure.message
+        } else {
+            filter = ""
+            path = []
         }
     }
 
@@ -237,13 +349,18 @@ struct ContentView: View {
             })
     }
 
-    private func perform(_ change: SongbookChangeRequest) {
+    private func perform(
+        _ change: SongbookChangeRequest,
+        restoreDraftIfOpenFails: SongSessionEdits.UnsavedDraft? = nil
+    ) {
         switch change {
         case .switchTo(let id):
             _ = session.activate(id: id)
             filter = ""
         case .openFile:
             isImporting = true
+        case .openURL(let url):
+            openIncoming(url, restoreDraftIfOpenFails: restoreDraftIfOpenFails)
         }
     }
 
