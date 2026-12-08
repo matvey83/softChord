@@ -255,6 +255,14 @@ This VM has no Xcode. The Swift is limited to iOS 16 APIs. New Swift files and t
 - The legacy text import's fallback order (utf-8-sig, cp1250, cp1252, latin-1) is unchanged. Its cp1251 limit is in `KNOWN_ISSUES.md`.
 - `src/test_utf8_guards.py` scans the source instead of running every path. It runs inside `python test_song.py`. Its blind spots are listed in `KNOWN_ISSUES.md`. A real exception goes in an allowlist with the file, the exact snippet and the reason.
 
+## 2026-11-30 — Imported line ends (PR #21 follow-ups)
+
+- Text and ChordPro import, from files and Paste as New Song, turn `\r\n`, `\r\r\n`, and a lone `\r` into `\n` before parsing (`normalize_line_endings` in `softchord_io.py`; a run of `\r` before `\n` is one line end). Songs are stored with `\n` only, as songs typed in the app are. Chord positions are counted on the stored text, so they stay on the same letters.
+- An imported song ends with `\n` only when the file (or pasted text) ended with a line end. Exports write none, so export → import → export gives the same bytes, BOM included, on every OS; a file that ends with `\r\n` exports back with it, as before. ChordPro import now drops the empty line after a final line end, as text import already did.
+- If an imported file has no final newline, the stored text is kept exactly as in the file (no trailing `\n` is added). Lead decision, 10:08 PM ET Nov 30, after the owner skipped the question.
+- ChordPro import is an exception to that as-is rule: a trailing whitespace-only line is stripped (long-standing; those lines carry no content). Lead decision, 10:15 PM ET Nov 30.
+- Songs already stored with a `\r` are left as they are; nothing rewrites existing songbooks.
+
 ## 2026-11-30 — Windows PDF text check under offscreen Qt (PR #22)
 
 With PR #22, offscreen Qt on Windows CI loads the system fonts, so the exported PDF has a text layer, and #21's empty-text skip no longer applies. QtPdf then returned each lyric letter on its own line, twice (`П\r\nП\r\nр\r\nр…`), and the two PDF text tests failed.
@@ -265,4 +273,6 @@ A temporary CI probe exported the test song on windows-latest with the offscreen
 - Offscreen: the Segoe UI Emoji font has `/W [0 [16963 8148]]`, about 17 em per glyph; native has `[646 1373]`. Offscreen Qt does not draw that color font, and it writes bogus widths for it.
 - The offscreen PDF with only that `/W` entry replaced by the native widths (same byte length) extracts `Привет café` per line.
 
-Decision (the SoftChord lead approved this test change): this is a test-platform artifact, not a product bug. On Windows under offscreen Qt only, when the exact text is missing, `_assert_pdf_has_text` compares letters: whitespace removed and each run of one letter collapsed to one. Every other platform, and native Windows, still needs the exact text. Undo: drop `_offscreen_windows_pdf_letters` and its use in `src/test_song.py`.
+Decision (the SoftChord lead approved this test change; the Follow-up paragraph below supersedes the comparison rule in this paragraph): this is a test-platform artifact, not a product bug. On Windows under offscreen Qt only, when the exact text is missing, `_assert_pdf_has_text` compares letters: whitespace removed and each run of one letter collapsed to one. Every other platform, and native Windows, still needs the exact text. Undo: drop `_offscreen_windows_pdf_letters` and its use in `src/test_song.py`.
+
+Follow-up (PR #25, CR Low A on #22, then repair cycle 2): the first version collapsed every run of one letter and dropped all whitespace, so it would also have accepted arbitrary text that merely contained the letters in order. `_offscreen_windows_pdf_letters` now returns letters only for the real offscreen Windows artifact. After strip, control-only or whitespace-only lines are ignored; multi-character lines must appear verbatim in the expected text and are never collapsed; single-character lines must come in identical consecutive pairs and are reassembled into letters. At least one such pair is required. Expected lyric letters are what remains of the expected text after each accepted multi-character line is removed once, with whitespace then removed; they must equal the reassembled letters exactly. Anything else returns None and the exact-text check fails. The helper has its own tests (`TestOffscreenWindowsPdfArtifact`), which run on every platform, including a fixture of the Windows CI text from Build run 47974159436.
