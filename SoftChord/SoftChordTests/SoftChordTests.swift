@@ -1123,6 +1123,13 @@ struct SoftChordTests {
         #expect(lines.map(\.lyric) == ["One", "", "Two"])
     }
 
+    @Test func anEmptySongRendersAndSheetsWithoutCrashing() {
+        #expect(SongText.render(text: "", chords: [], includeChords: true) == "")
+        #expect(SongText.sheet(text: "", chords: []).map(\.lyric) == [""])
+        _ = SongText.render(text: "\n", chords: [], includeChords: false)
+        _ = SongText.sheet(text: "\n", chords: [])
+    }
+
     @Test func aMajorSpellsSharps() {
         let chords = progression([(9, 0), (4, 0), (6, 1), (2, 0)], times: 3)
         let rendered = SongText.render(text: String(repeating: "x", count: 80), chords: chords, includeChords: true)

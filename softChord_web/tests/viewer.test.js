@@ -98,6 +98,13 @@ test("blank lines stay in the sheet", function () {
   assert.deepEqual(lines.map(function (line) { return line.lyric; }), ["One", "", "Two"]);
 });
 
+test("an empty song renders and sheets without crashing", function () {
+  assert.equal(SongText.render("", [], true), "");
+  assert.deepEqual(SongText.sheet("", []).map(function (line) { return line.lyric; }), [""]);
+  SongText.render("\n", [], false);
+  SongText.sheet("\n", []);
+});
+
 test("chords with no letter are not drawn and do not crash", function () {
   // "ab\ncd": index 2 is the line break, 5 is the end, 99 is far past it.
   var text = "ab\ncd";
