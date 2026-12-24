@@ -122,6 +122,15 @@ class SongbookStore:
         self.connection = connection
         self.path = None
         self._connect = None
+        # Per-song history (softchord_versions.py). source and device are
+        # written into song_versions rows; device None means this install's id.
+        self.history_source = "desktop"
+        self.history_device = None
+        self._history_device_resolved = False
+        self._history_conn = None
+        self._history_before = {}
+        self._history_inserted = set()
+        self._history_deleted = {}
 
     @property
     def is_open(self):
@@ -130,6 +139,7 @@ class SongbookStore:
     def use(self, connection):
         """Adopt an already-open connection, or None when the songbook closes."""
         self.connection = connection
+        self._forget_history()
 
     def _conn(self):
         if self.connection is None:
@@ -150,6 +160,7 @@ class SongbookStore:
             return False
         previous = self.connection
         self.connection = conn
+        self._forget_history()
         if previous is not None and previous is not conn:
             try:
                 previous.rollback()
@@ -170,7 +181,154 @@ class SongbookStore:
             return self._conn().execute(sql, params)
 
     def commit(self):
+        """Write pending history rows, then commit the transaction."""
+        self._flush_history()
         self._conn().commit()
+        self._forget_history()
+
+    # --- per-song history -------------------------------------------------
+
+    def _forget_history(self):
+        self._history_conn = None
+        self._history_before = {}
+        self._history_inserted = set()
+        self._history_deleted = {}
+
+    def _history_pending(self):
+        """Drop history notes that belong to an earlier transaction or
+        connection (a rollback, or a commit made on the connection itself)."""
+        conn = self.connection
+        if (conn is not self._history_conn or conn is None
+                or not conn.in_transaction):
+            self._forget_history()
+            self._history_conn = conn
+
+    def _history_device(self):
+        if self.history_device is not None:
+            return self.history_device
+        if not self._history_device_resolved:
+            self._history_device_resolved = True
+            try:
+                import softchord_versions
+                self._resolved_device = softchord_versions.install_device_id()
+            except Exception:
+                self._resolved_device = None
+        return getattr(self, "_resolved_device", None)
+
+    def _note_song_before_change(self, song_id):
+        """Remember a song's stored state before this transaction changes it."""
+        import softchord_versions
+        self._history_pending()
+        if (song_id in self._history_before or song_id in self._history_inserted
+                or song_id in self._history_deleted):
+            return
+        state = softchord_versions.read_song_state(self._conn(), song_id=song_id)
+        if state is not None:
+            self._history_before[song_id] = state
+
+    def _note_song_inserted(self, song_id):
+        self._history_pending()
+        self._history_inserted.add(song_id)
+        self._history_before.pop(song_id, None)
+
+    def _note_song_before_delete(self, song_id):
+        import softchord_versions
+        self._history_pending()
+        if song_id in self._history_inserted:
+            # Added and removed again in one transaction: nothing was stored.
+            self._history_inserted.discard(song_id)
+            return
+        if song_id in self._history_deleted:
+            return
+        # The delete snapshot is the state just before the delete, even when
+        # the same transaction changed the song first.
+        state = softchord_versions.read_song_state(
+            self._conn(), song_id=song_id)
+        if state is not None:
+            self._history_deleted[song_id] = state
+
+    def _flush_history(self):
+        """Snapshot the previous state of every song this transaction changed."""
+        import softchord_versions
+        conn = self.connection
+        if (conn is None or conn is not self._history_conn
+                or not conn.in_transaction):
+            # Nothing pending, or the transaction was rolled back or
+            # committed on the connection itself.
+            self._forget_history()
+            return
+        before = self._history_before
+        deleted = self._history_deleted
+        inserted = self._history_inserted
+        self._history_before, self._history_deleted = {}, {}
+        self._history_inserted = set()
+        if not before and not deleted:
+            return
+        device = None
+        now = utc_now()
+        for song_id, state in before.items():
+            if song_id in inserted:
+                continue
+            if song_id in deleted:
+                # Changed and then deleted in one transaction: keep the
+                # state from before the change as an overwrite row.
+                current = deleted[song_id]
+            else:
+                current = softchord_versions.read_song_state(
+                    conn, song_id=song_id)
+            if current is None or softchord_versions.same_content(state, current):
+                continue
+            if device is None:
+                device = self._history_device()
+            softchord_versions.insert_version(
+                conn, state, self.history_source, "overwrite", device,
+                saved_at=now)
+        for song_id, state in deleted.items():
+            if device is None:
+                device = self._history_device()
+            softchord_versions.insert_version(
+                conn, state, self.history_source, "delete", device,
+                saved_at=now, coalesce=False)
+
+    def list_song_versions(self, song_uuid):
+        """History of one song, newest first. [] when there is none."""
+        import softchord_versions
+        if not self.is_open:
+            return []
+        return softchord_versions.list_versions(self._conn(), song_uuid)
+
+    def list_deleted_song_versions(self):
+        """Newest delete snapshot of each song that is deleted now."""
+        import softchord_versions
+        if not self.is_open:
+            return []
+        return softchord_versions.list_deleted_song_versions(self._conn())
+
+    def set_song_version_label(self, version_uuid, label):
+        """Set or clear (None or '') a version's label. Does not commit."""
+        import softchord_versions
+        return softchord_versions.set_version_label(
+            self._conn(), version_uuid, label)
+
+    def delete_song_version(self, version_uuid):
+        """Delete one history row and write its tombstone. Does not commit."""
+        import softchord_versions
+        return softchord_versions.delete_version(self._conn(), version_uuid)
+
+    def restore_song_version(self, version_uuid, device=None, now=None):
+        """Restore a version as the song's current content. Does not commit."""
+        import softchord_versions
+        self._flush_history()
+        return softchord_versions.restore_version(
+            self._conn(), version_uuid,
+            self._history_device() if device is None else device,
+            source=self.history_source, now=now)
+
+    def restore_song_version_as_copy(self, version_uuid):
+        """Add a version as a new song at the end of the list. Does not commit."""
+        import softchord_versions
+        return softchord_versions.restore_version_as_copy(
+            self._conn(), version_uuid, self.next_song_id())
 
     @staticmethod
     def create_file(path, name=None):
@@ -226,6 +384,7 @@ class SongbookStore:
         delete gives the old one back). A tombstone for that uuid is removed.
         Returns the song's uuid."""
         uuid = uuid or new_uuid()
+        self._note_song_inserted(song_id)
         self._execute(
             "INSERT INTO songs (id, uuid, number, title, subtitle, text, "
             "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -241,19 +400,23 @@ class SongbookStore:
             (column, column), (value, utc_now(), song_id, value))
 
     def update_song_title(self, song_id, title):
+        self._note_song_before_change(song_id)
         self._update_song_column(song_id, "title", title or "")
 
     def update_song_subtitle(self, song_id, subtitle):
+        self._note_song_before_change(song_id)
         self._update_song_column(song_id, "subtitle", subtitle or "")
 
     def update_song_number(self, song_id, number):
         self._update_song_column(song_id, "number", number)
 
     def update_song_text(self, song_id, text):
+        self._note_song_before_change(song_id)
         self._update_song_column(song_id, "text", text or "")
 
     def update_song(self, song_id, number, title, subtitle, text):
         """Save the song's columns. updated_at moves only if one changed."""
+        self._note_song_before_change(song_id)
         title, subtitle, text = title or "", subtitle or "", text or ""
         self._execute(
             "UPDATE songs SET number=?, title=?, subtitle=?, text=?, "
@@ -265,6 +428,7 @@ class SongbookStore:
     def delete_song(self, song_id):
         """Delete a song and its chords, and leave a tombstone (its uuid and
         the UTC time) for sync. All in the caller's transaction."""
+        self._note_song_before_delete(song_id)
         row = self._execute("SELECT uuid FROM songs WHERE id=?",
                             (song_id,)).fetchone()
         self._execute("DELETE FROM song_chord_link WHERE song_id=?",
@@ -285,6 +449,7 @@ class SongbookStore:
 
     def insert_chord(self, song_id, character_num, chord, chord_id=None):
         """Insert a chord link. Omit chord_id to let SQLite assign the row id."""
+        self._note_song_before_change(song_id)
         if chord_id is None:
             self._execute(
                 "INSERT INTO song_chord_link (song_id, character_num, chord) "
@@ -305,6 +470,7 @@ class SongbookStore:
         ]
 
     def update_chord(self, song_id, character_num, chord):
+        self._note_song_before_change(song_id)
         cursor = self._execute(
             "UPDATE song_chord_link SET chord=? "
             "WHERE song_id=? AND character_num=? AND chord IS NOT ?",
@@ -313,6 +479,7 @@ class SongbookStore:
             self._touch_song(song_id)
 
     def delete_chord(self, song_id, character_num):
+        self._note_song_before_change(song_id)
         cursor = self._execute(
             "DELETE FROM song_chord_link WHERE song_id=? AND character_num=?",
             (song_id, character_num))
@@ -320,6 +487,7 @@ class SongbookStore:
             self._touch_song(song_id)
 
     def move_chord(self, song_id, old_character_num, new_character_num):
+        self._note_song_before_change(song_id)
         cursor = self._execute(
             "UPDATE song_chord_link SET character_num=? "
             "WHERE song_id=? AND character_num=? AND character_num IS NOT ?",

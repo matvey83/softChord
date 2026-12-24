@@ -290,3 +290,18 @@ The iOS app declares `com.matvey83.softchord.songbook` in `UTExportedTypeDeclara
 If Save is chosen on the incoming leave prompt and the file then fails to open, the song page stays on screen and stays dirty, but Save had unpublished the draft, so the next switch or file would not ask. The unpublished draft is put back on that failure. A test covers Save → failed open → a second incoming file still asks.
 
 After a successful open, a file the system left in the app's Documents/Inbox (AirDrop or Mail) is removed. A file from anywhere else is left alone, as before.
+
+## 2026-12-24 — Per-song history in version 2 songbooks
+
+Earlier states of a song are kept in the optional table `song_versions`, and
+deleted history rows are recorded in `deleted_versions`. Both are created
+lazily on their first write, so opening a songbook never writes it.
+`PRAGMA user_version` stays 2 and `meta.format_version` stays `'2'`, so older
+Desktop builds and current Web and iOS viewers still open the file. History
+is keyed by `song_uuid` with no foreign key, so it survives delete and undo
+delete. The state before an overwriting save is stored only when title,
+subtitle, text or chords changed; renumbering stores nothing. Deletes store
+`kind = 'delete'`. Unlabeled same-device overwrite rows within 600 seconds of
+the start of the window are coalesced, keeping the oldest state. Nothing is
+pruned. The column meanings are shared with the sync server. See
+`docs/songbook_format.md`, "Song history (optional tables)".
