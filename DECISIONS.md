@@ -305,3 +305,20 @@ After a successful open, a file the system left in the app's Documents/Inbox (Ai
 - Label contrast is left as it is on purpose. White on the accent is about 3.7–4.0:1 (light Fusion 3.69, dark 3.96, fallback 4.02), the same as web Save, so this is a deliberate parity choice, even though it is below WCAG AA 4.5:1 for this text size.
 - Discard, and when Save and Discard show (only while the draft is dirty), are unchanged. Web and iOS are unchanged.
 - `TestSaveFilledButton` in `src/test_song.py` grabs the button on the Linux offscreen platform with light and dark palettes. Native macOS and Windows rendering was not checked.
+
+## 2026-12-24 — Per-song history in version 2 songbooks
+
+Earlier states of a song are kept in the optional table `song_versions`, and
+deleted history rows are recorded in `deleted_versions`. Both are created
+lazily on their first write, so opening a songbook never writes it.
+`PRAGMA user_version` stays 2 and `meta.format_version` stays `'2'`, so older
+Desktop builds and current Web and iOS viewers still open the file. History
+is keyed by `song_uuid` with no foreign key, so it survives delete and undo
+delete. The state before an overwriting save is stored only when title,
+subtitle, text or chords changed; renumbering stores nothing. Deletes store
+`kind = 'delete'`. Unlabeled same-device overwrite rows within 600 seconds of
+the start of the window are coalesced, keeping the oldest state. A NULL
+`device` (stored when the install id cannot be read or saved) never
+coalesces, and a `saved_at` earlier than the window row's does not coalesce.
+Nothing is pruned. The column meanings are shared with the sync server. See
+`docs/songbook_format.md`, "Song history (optional tables)".

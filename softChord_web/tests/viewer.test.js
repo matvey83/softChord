@@ -297,6 +297,46 @@ test("the current schema is created from src/songbook.sql", async function () {
   db.close();
 });
 
+test("optional song_versions and deleted_versions tables do not change what is shown", async function () {
+  var SQL = await initSqlJs({
+    locateFile: function (file) {
+      return path.join(__dirname, "..", file);
+    },
+  });
+  var db = new SQL.Database();
+  db.run(schemaSql());
+  db.run("INSERT INTO meta (key, value) VALUES ('format_version', '2')");
+  db.run("INSERT INTO songs (id, uuid, number, title, subtitle, text, updated_at) VALUES " +
+    "(1, '5d1c3f0a-1c52-4a43-8f55-0a8d2f6f3a01', 1, 'Alpha', '', 'Привет world', 1700000000)");
+  db.run("INSERT INTO song_chord_link (song_id, character_num, chord) VALUES (1, 0, 'C')");
+  // History tables are added lazily by the editor; user_version stays 2.
+  db.run("CREATE TABLE song_versions (id INTEGER PRIMARY KEY, version_uuid TEXT NOT NULL UNIQUE, " +
+    "song_uuid TEXT NOT NULL, saved_at INTEGER NOT NULL, source TEXT NOT NULL, " +
+    "kind TEXT NOT NULL DEFAULT 'overwrite', device TEXT, label TEXT, number INTEGER, " +
+    "title TEXT NOT NULL DEFAULT '', subtitle TEXT NOT NULL DEFAULT '', " +
+    "text TEXT NOT NULL DEFAULT '', chords_json TEXT NOT NULL DEFAULT '[]')");
+  db.run("CREATE INDEX idx_song_versions_song ON song_versions(song_uuid, saved_at, id)");
+  db.run("CREATE TABLE deleted_versions (version_uuid TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL)");
+  db.run("INSERT INTO song_versions (version_uuid, song_uuid, saved_at, source, kind, text) VALUES " +
+    "('22222222-2222-4222-8222-222222222222', '5d1c3f0a-1c52-4a43-8f55-0a8d2f6f3a01', 1699999000, " +
+    "'desktop', 'delete', 'Older text')");
+  db.run("INSERT INTO deleted_versions (version_uuid, deleted_at) VALUES " +
+    "('33333333-3333-4333-8333-333333333333', 1699999500)");
+  assert.equal(db.exec("PRAGMA user_version")[0].values[0][0], 2);
+  var bytes = db.export();
+  db.close();
+
+  Songbook.openBytes(SQL, bytes);
+  assert.deepEqual(Songbook.titles(), [{ id: 1, title: "Alpha" }]);
+  assert.equal(Songbook.songText(1, true), "C\r\nПривет world");
+
+  var newer = new SQL.Database(bytes);
+  newer.run("PRAGMA user_version = 3");
+  var newerBytes = newer.export();
+  newer.close();
+  assert.throws(function () { Songbook.openBytes(SQL, newerBytes); }, /newer format/);
+});
+
 test("meta, tombstones, uuids and orphan chord rows do not change what is shown", async function () {
   var SQL = await initSqlJs({
     locateFile: function (file) {

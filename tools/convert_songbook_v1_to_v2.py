@@ -149,6 +149,9 @@ def verify(old_path, new_path):
             problems.append("user_version is not 2")
         tables = sorted(r[0] for r in new.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"))
+        # song_versions and deleted_versions are optional history tables.
+        tables = [name for name in tables
+                  if name not in ("song_versions", "deleted_versions")]
         if tables != ["deleted_songs", "meta", "song_chord_link", "songs"]:
             problems.append("tables are %r" % tables)
         if not compat.schema_is_current(new):

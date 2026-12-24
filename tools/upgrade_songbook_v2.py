@@ -91,6 +91,9 @@ def verify(original_path, new_path):
         if not upgrade.schema_is_current(new):
             problems.append("schema is not the current one")
         tables = sorted(upgrade.table_names(new))
+        # song_versions and deleted_versions are optional history tables.
+        tables = [name for name in tables
+                  if name not in ("song_versions", "deleted_versions")]
         if tables != ["deleted_songs", "meta", "song_chord_link", "songs"]:
             problems.append("tables are %r" % tables)
     finally:
