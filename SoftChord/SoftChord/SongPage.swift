@@ -86,6 +86,19 @@ enum SongSessionEdits {
         }
     }
 
+    /// After Save, the published draft is cleared so the change can go ahead.
+    /// If that change then fails (a file that is not a songbook, too large,
+    /// unread, or not downloaded) the song page is still on screen and still
+    /// dirty, but its draft was unpublished, so the next switch or file would
+    /// not ask. Put the draft back. Call this only after a failed open; a
+    /// successful open or switch already calls reset().
+    nonisolated static func restoreUnpublishedDraftAfterFailedOpen(_ draft: UnsavedDraft?) {
+        guard let draft, unsavedDraft == nil else {
+            return
+        }
+        publish(draft, for: draft.songId)
+    }
+
     /// The song as it opens: the songbook's, with the copy saved for this run
     /// in its place, at the transpose saved with it.
     static func shownSource(id: Int) throws -> SongSource {
