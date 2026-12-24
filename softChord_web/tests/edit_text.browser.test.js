@@ -504,6 +504,110 @@ test("an IME composition is shown while it is typed and the chords move when it 
   });
 });
 
+test("Ctrl+K during an IME composition is ignored and the composed text is kept", { skip: skip }, function () {
+  return inEditor([HELLO], async function (page) {
+    await startEditing(page);
+    await select(page, 0, 0);
+    await page.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    // Ctrl+K is an IME key on some layouts; the page must not steal it.
+    await page.type("k", 2);
+    assert.equal(await page.eval("document.getElementById('segment-lyrics').getAttribute('aria-pressed')"), "true");
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+    // After the composition ends, the shortcut works and the text is kept.
+    await page.insertText("に");
+    assert.equal((await editorValue(page)).startsWith("にHello"), true);
+    await page.type("k", 2);
+    assert.equal(await page.eval("document.getElementById('segment-chords').getAttribute('aria-pressed')"), "true");
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+    await startEditing(page);
+    var length = (await editorValue(page)).length;
+    await select(page, length, length);
+    await page.insertText("z");
+    assert.equal((await sheetText(page)).endsWith("Thirdz"), true);
+  });
+});
+
+test("Cmd+K during an IME composition is ignored and the composed text is kept", { skip: skip }, function () {
+  return inEditor([HELLO], async function (page) {
+    await startEditing(page);
+    await select(page, 0, 0);
+    await page.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await page.type("k", 4);
+    assert.equal(await page.eval("document.getElementById('segment-lyrics').getAttribute('aria-pressed')"), "true");
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+    await page.insertText("に");
+    assert.equal((await editorValue(page)).startsWith("にHello"), true);
+    await page.type("k", 4);
+    assert.equal(await page.eval("document.getElementById('segment-chords').getAttribute('aria-pressed')"), "true");
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+    await startEditing(page);
+    var length = (await editorValue(page)).length;
+    await select(page, length, length);
+    await page.insertText("z");
+    assert.equal((await sheetText(page)).endsWith("Thirdz"), true);
+  });
+});
+
+test("clicking Chords during an IME composition keeps the composed text and Lyrics still takes typing", { skip: skip }, function () {
+  return inEditor([HELLO], async function (page) {
+    await startEditing(page);
+    await select(page, 0, 0);
+    await page.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await click(page, "segment-chords");
+    assert.equal(await page.eval("document.getElementById('segment-chords').getAttribute('aria-pressed')"), "true");
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+    assert.equal(await page.eval("document.getElementById('edit-actions').hidden"), false);
+    // Back on Lyrics, a typed letter is an edit straight away: the page is
+    // not left waiting for the end of the old composition.
+    await startEditing(page);
+    var length = (await editorValue(page)).length;
+    await select(page, length, length);
+    await page.insertText("z");
+    assert.equal((await sheetText(page)).endsWith("Thirdz"), true);
+    await click(page, "segment-chords");
+    assert.equal((await sheetText(page)).endsWith("Thirdz"), true);
+    assert.equal((await sheetText(page)).startsWith("にHello"), true);
+  });
+});
+
+function dispatchShortcut(page, options) {
+  return page.eval("(function (opts) {" +
+    "var ev = new KeyboardEvent('keydown', {" +
+    "key: 'k', code: 'KeyK', bubbles: true, cancelable: true," +
+    "ctrlKey: !!opts.ctrlKey, metaKey: !!opts.metaKey," +
+    "isComposing: !!opts.isComposing" +
+    "});" +
+    "if (opts.keyCode != null) {" +
+    "  Object.defineProperty(ev, 'keyCode', { get: function () { return opts.keyCode; } });" +
+    "}" +
+    "document.dispatchEvent(ev);" +
+    "})(" + JSON.stringify(options) + ")");
+}
+
+test("Ctrl or Cmd+K is ignored while isComposing or keyCode is 229", { skip: skip }, function () {
+  return inEditor([HELLO], async function (page) {
+    await startEditing(page);
+    assert.equal(await page.eval("document.getElementById('segment-lyrics').getAttribute('aria-pressed')"), "true");
+    await dispatchShortcut(page, { ctrlKey: true, isComposing: true });
+    await dispatchShortcut(page, { metaKey: true, isComposing: true });
+    await dispatchShortcut(page, { ctrlKey: true, keyCode: 229 });
+    await dispatchShortcut(page, { metaKey: true, keyCode: 229 });
+    assert.equal(await page.eval("document.getElementById('segment-lyrics').getAttribute('aria-pressed')"), "true");
+    await page.type("k", 4);
+    assert.equal(await page.eval("document.getElementById('segment-chords').getAttribute('aria-pressed')"), "true");
+  });
+});
+
+test("an empty song opens and Lyrics can be edited", { skip: skip }, function () {
+  return inEditor([{ title: "Empty", text: "", chords: [] }], async function (page) {
+    assert.equal(await page.eval("document.getElementById('song-view').hidden"), false);
+    await startEditing(page);
+    assert.equal(await editorValue(page), "");
+    await page.insertText("Hi");
+    assert.equal(await editorValue(page), "Hi");
+  });
+});
+
 // Types one letter at a time at the end of the song, so every letter is an Undo step of its own.
 async function typeLetters(page, count) {
   var length = (await editorValue(page)).length;

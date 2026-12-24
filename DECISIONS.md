@@ -277,6 +277,10 @@ Decision (the SoftChord lead approved this test change; the Follow-up paragraph 
 
 Follow-up (PR #25, CR Low A on #22, then repair cycle 2): the first version collapsed every run of one letter and dropped all whitespace, so it would also have accepted arbitrary text that merely contained the letters in order. `_offscreen_windows_pdf_letters` now returns letters only for the real offscreen Windows artifact. After strip, control-only or whitespace-only lines are ignored; multi-character lines must appear verbatim in the expected text and are never collapsed; single-character lines must come in identical consecutive pairs and are reassembled into letters. At least one such pair is required. Expected lyric letters are what remains of the expected text after each accepted multi-character line is removed once, with whitespace then removed; they must equal the reassembled letters exactly. Anything else returns None and the exact-text check fails. The helper has its own tests (`TestOffscreenWindowsPdfArtifact`), which run on every platform, including a fixture of the Windows CI text from Build run 47974159436.
 
+### 2026-11-30 — An unexpected emit error is logged by type and shown on the GUI thread
+
+A sign-in worker used to catch every `Exception` from `flight.emit` and swallow it. Only `RuntimeError` (PyQt's deleted C++ object) is expected and silenced. Any other exception is a bug: `_log_failure` writes the exception type only, because the message and a traceback can carry the Authorization header. The worker does not re-raise, so `threading.excepthook` does not print a traceback and does not open a `QMessageBox` on the worker thread (Qt widgets must be created on the GUI thread). A dialog with the type name is posted to the GUI thread through a queued `worker_error` signal instead. The flight is still closed and dropped.
+
 ### 2026-11-30 — iOS opens .songbook files from Files and AirDrop
 
 The iOS app declares `com.matvey83.softchord.songbook` in `UTExportedTypeDeclarations`, with the same extension (`songbook`), MIME type (`application/x-softchord-songbook`), description and conformance (`public.data`, `public.content`) as the macOS app in `softchord.spec`. It is exported, not imported, because SoftChord owns the type; the Mac and iOS apps are the same publisher, so both exporting it is consistent. `src/test_song.py` (`TestIosSongbookDocumentType`) checks the iOS plist against the spec and `packaging/linux` on every desktop CI run.
@@ -290,6 +294,17 @@ The iOS app declares `com.matvey83.softchord.songbook` in `UTExportedTypeDeclara
 If Save is chosen on the incoming leave prompt and the file then fails to open, the song page stays on screen and stays dirty, but Save had unpublished the draft, so the next switch or file would not ask. The unpublished draft is put back on that failure. A test covers Save → failed open → a second incoming file still asks.
 
 After a successful open, a file the system left in the app's Documents/Inbox (AirDrop or Mail) is removed. A file from anywhere else is left alone, as before.
+
+## 2026-12-07 — Desktop Save is a filled accent button
+
+- The owner chose to make the desktop toolbar's Save a filled blue button, like the web and iOS Save (`#edit-save`: `#007aff` fill, white text, semibold). Before this, desktop Save had an accent-colored label and bold text, but no fill.
+- The fill is the palette's Highlight color and the label is HighlightedText. These are the same palette roles the toolbar already uses for the selected Chords/Lyrics segment, so Save follows the system accent and dark mode, as the other toolbar colors do.
+- If that pair's contrast is below 3:1 (WCAG for large text and UI parts), Save uses `#007aff` with white text instead, which is web's color (contrast about 4:1).
+- While Save is pressed it gets 15% darker. The disabled rule keeps it plain, but Save is hidden while the draft is clean, so this only matters if it is shown while disabled.
+- Hover: the filled Save had lost the hover tint the plain button had, because its more specific rule beat the general hover rule. It now gets 8% darker on hover (`darker(108)`), on both the palette-accent path and the `#007aff` fallback. The hover rule excludes `:pressed`, so a pressed Save stays 15% darker.
+- Label contrast is left as it is on purpose. White on the accent is about 3.7–4.0:1 (light Fusion 3.69, dark 3.96, fallback 4.02), the same as web Save, so this is a deliberate parity choice, even though it is below WCAG AA 4.5:1 for this text size.
+- Discard, and when Save and Discard show (only while the draft is dirty), are unchanged. Web and iOS are unchanged.
+- `TestSaveFilledButton` in `src/test_song.py` grabs the button on the Linux offscreen platform with light and dark palettes. Native macOS and Windows rendering was not checked.
 
 ## 2026-12-24 — Per-song history in version 2 songbooks
 
