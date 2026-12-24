@@ -120,7 +120,8 @@ One row is one earlier state of one song.
   `delete` (the song was deleted) or `conflict` (sync kept a losing copy).
 - `device` is a random per-install id kept in the app settings
   (`history/deviceId`), not in `meta` and not the host name. It is used only
-  for coalescing. It can be NULL.
+  for coalescing. It is NULL when the install id cannot be read or saved, or
+  when the writer does not set a device. NULL means the device is unknown.
 - `label` is an optional user label. NULL means no label. A labeled row is
   never coalesced or pruned.
 - `number`, `title`, `subtitle` and `text` are the song's columns as they
@@ -151,9 +152,10 @@ Coalescing (10-minute window):
 
 - A new unlabeled `overwrite` row whose `source` is not `restore` is not
   inserted when the newest history row of that song is an unlabeled
-  `overwrite` row with `source` other than `restore`, from the same `device`
-  (two NULL devices count as the same device), and the new row's `saved_at`
-  is less than 600 seconds after that row's `saved_at`. The window keeps its
+  `overwrite` row with `source` other than `restore`, from the same `device`,
+  and the new row's `saved_at` is not earlier than that row's `saved_at` and
+  is less than 600 seconds after it. A NULL `device` never coalesces, not
+  even with another NULL `device`. The window keeps its
   oldest state; the skipped state is not stored and the window row is not
   changed. At 600 seconds or more a new row starts a new window.
 - Nothing is coalesced across different devices, and nothing is coalesced

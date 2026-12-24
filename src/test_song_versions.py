@@ -347,9 +347,9 @@ class TestCoalescing(StoreCase):
         self.assertIsNotNone(self.overwrite_now("b", 1010))
         self.store.history_device = None
         self.assertIsNotNone(self.overwrite_now("none", 1020))
-        # NULL device equals NULL device.
-        self.assertIsNone(self.overwrite_now("none again", 1030))
-        self.assertEqual(len(self.history(uuid)), 3)
+        # A NULL device is unknown, so it never coalesces, not even with NULL.
+        self.assertIsNotNone(self.overwrite_now("none again", 1030))
+        self.assertEqual(len(self.history(uuid)), 4)
 
     def test_not_coalesced_after_restore_delete_conflict_or_label(self):
         for kwargs in ({"source": "restore"}, {"kind": "delete"},
@@ -371,6 +371,18 @@ class TestCoalescing(StoreCase):
         for i in range(120):
             self.snapshot_at(uuid, 1000 + 700 * i)
         self.assertEqual(len(self.history(uuid)), 120)
+
+    def test_clock_moved_backwards_does_not_coalesce(self):
+        uuid = self.add_song()
+        self.snapshot_at(uuid, 5000)
+        self.assertIsNotNone(self.overwrite_now("earlier clock", 4999))
+        self.assertIsNotNone(self.overwrite_now("much earlier", 1000))
+        self.assertEqual(len(self.history(uuid)), 3)
+        # Same second still coalesces.
+        self.conn.execute("DELETE FROM song_versions")
+        self.conn.commit()
+        self.snapshot_at(uuid, 5000)
+        self.assertIsNone(self.overwrite_now("same second", 5000))
 
     def test_history_order_newest_first_with_id_tiebreak(self):
         uuid = self.add_song()
@@ -517,6 +529,124 @@ class TestRestoreAndLabels(StoreCase):
         deleted = self.store.list_deleted_song_versions()
         self.assertEqual(sorted(v.song_uuid for v in deleted), sorted([a, b]))
         self.assertEqual(len(deleted), 2)
+
+
+@unittest.skipIf(sys.platform == "win32",
+                 "an open songbook cannot be replaced on Windows")
+class TestReplacedFileRetry(StoreCase):
+    """M1: the DBMOVED retry inside _execute keeps the pending history."""
+
+    def open_store(self, path):
+        store = SongbookStore()
+        store.path = path
+        store._connect = self.connect
+        store.connection = self.connect(path)
+        return store
+
+    @staticmethod
+    def connect(path):
+        conn = sqlite3.connect(path)
+        enable_foreign_keys(conn)
+        return conn
+
+    def replace_file(self):
+        replaced = self.path + ".replaced"
+        os.rename(self.path, replaced)
+        shutil.copy(replaced, self.path)
+        self.replaced = replaced
+
+    def test_update_retry_keeps_overwrite_history(self):
+        uuid = self.add_song(title="Before")
+        self.replace_file()
+        self.store.update_song(0, 1, "After", "Sub", "Hello world")
+        self.store.commit()
+        self.assertEqual(os.path.abspath(self.store.path),
+                         os.path.abspath(self.path))
+        self.assertEqual(self.conn.execute(
+            "SELECT title FROM songs WHERE id=0").fetchone()[0], "After")
+        rows = self.history(uuid)
+        self.assertEqual([(v.kind, v.title) for v in rows],
+                         [("overwrite", "Before")])
+        os.remove(self.replaced)
+
+    def test_chord_retry_keeps_overwrite_history(self):
+        uuid = self.add_song()
+        self.replace_file()
+        self.store.update_chord(0, 0, "D")
+        self.store.commit()
+        rows = self.history(uuid)
+        self.assertEqual([(v.kind, v.chords) for v in rows],
+                         [("overwrite", [(0, "C"), (6, "G")])])
+        os.remove(self.replaced)
+
+    def test_delete_retry_keeps_delete_history(self):
+        uuid = self.add_song(title="Gone")
+        self.replace_file()
+        self.store.delete_song(0)
+        self.store.commit()
+        rows = self.history(uuid)
+        self.assertEqual([(v.kind, v.title) for v in rows],
+                         [("delete", "Gone")])
+        self.assertEqual([v.song_uuid for v in
+                          self.store.list_deleted_song_versions()], [uuid])
+        os.remove(self.replaced)
+
+
+class TestRollbackAndReuse(StoreCase):
+
+    def kinds(self, uuid):
+        return sorted((v.kind, v.title) for v in self.history(uuid))
+
+    def test_delete_rollback_then_renumber_writes_no_delete_row(self):
+        uuid = self.add_song()
+        self.store.delete_song(0)
+        self.store.rollback()
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM songs WHERE id=0").fetchone()[0], 1)
+        self.store.update_song_number(0, 7)
+        self.store.commit()
+        self.assertEqual(self.history(uuid), [])
+        self.assertNotIn("song_versions", tables(self.conn))
+
+    def test_raw_rollback_then_renumber_writes_no_delete_row(self):
+        # Even if a caller rolls back on the connection itself, a delete row
+        # is written only for a song that is really gone.
+        uuid = self.add_song()
+        self.store.delete_song(0)
+        self.conn.rollback()
+        self.store.update_song_number(0, 7)
+        self.store.commit()
+        self.assertEqual(self.history(uuid), [])
+
+    def test_session_rollback_clears_history_notes(self):
+        uuid = self.add_song()
+        self.store.delete_song(0)
+        self.store.rollback()
+        self.assertEqual(self.store._history_deleted, {})
+        self.store.update_song(0, 1, "Changed", "Sub", "Hello world")
+        self.store.commit()
+        self.assertEqual(self.kinds(uuid), [("overwrite", "Title")])
+
+    def test_changed_deleted_and_id_reused_in_one_transaction(self):
+        uuid = self.add_song(song_id=0, title="Old")
+        self.store.update_song(0, 1, "Old edited", "Sub", "Hello world")
+        self.store.delete_song(0)
+        new_uuid = self.store.insert_song(0, 2, "New song", "", "New text")
+        self.store.commit()
+        self.assertEqual(self.kinds(uuid),
+                         [("delete", "Old edited"), ("overwrite", "Old")])
+        self.assertEqual(self.history(new_uuid), [])
+        self.assertEqual(self.conn.execute(
+            "SELECT title FROM songs WHERE id=0").fetchone()[0], "New song")
+
+    def test_deleted_and_id_reused_in_one_transaction(self):
+        uuid = self.add_song(song_id=0, title="Old")
+        self.store.delete_song(0)
+        new_uuid = self.store.insert_song(0, 2, "New song", "", "New text")
+        self.store.update_song(0, 2, "New edited", "", "New text")
+        self.store.commit()
+        self.assertEqual(self.kinds(uuid), [("delete", "Old")])
+        self.assertEqual(self.history(new_uuid), [])
 
 
 class TestDeviceId(unittest.TestCase):

@@ -131,6 +131,7 @@ class SongbookStore:
         self._history_before = {}
         self._history_inserted = set()
         self._history_deleted = {}
+        self._history_retired = []
 
     @property
     def is_open(self):
@@ -176,9 +177,25 @@ class SongbookStore:
         try:
             return self._conn().execute(sql, params)
         except sqlite3.OperationalError as err:
-            if not database_file_was_replaced(err) or not self.reopen():
+            if not database_file_was_replaced(err):
                 raise
+            # The same statement is retried on the new connection, in the
+            # same logical transaction, so the history notes made before it
+            # (and earlier in this transaction) still apply.
+            pending = self._take_history()
+            if not self.reopen():
+                raise
+            self._history_conn = self.connection
+            (self._history_before, self._history_inserted,
+             self._history_deleted, self._history_retired) = pending
             return self._conn().execute(sql, params)
+
+    def rollback(self):
+        """Roll back the transaction and drop its pending history notes."""
+        try:
+            self._conn().rollback()
+        finally:
+            self._forget_history()
 
     def commit(self):
         """Write pending history rows, then commit the transaction."""
@@ -193,6 +210,15 @@ class SongbookStore:
         self._history_before = {}
         self._history_inserted = set()
         self._history_deleted = {}
+        # Notes of songs whose id was reused later in the same transaction:
+        # list of (song_id, state, deleted).
+        self._history_retired = []
+
+    def _take_history(self):
+        pending = (self._history_before, self._history_inserted,
+                   self._history_deleted, self._history_retired)
+        self._forget_history()
+        return pending
 
     def _history_pending(self):
         """Drop history notes that belong to an earlier transaction or
@@ -228,6 +254,14 @@ class SongbookStore:
 
     def _note_song_inserted(self, song_id):
         self._history_pending()
+        # A new song that reuses the id of a song deleted earlier in this
+        # transaction: keep the old song's notes apart from the new song.
+        if song_id in self._history_deleted:
+            before = self._history_before.pop(song_id, None)
+            if before is not None:
+                self._history_retired.append((song_id, before, False))
+            self._history_retired.append(
+                (song_id, self._history_deleted.pop(song_id), True))
         self._history_inserted.add(song_id)
         self._history_before.pop(song_id, None)
 
@@ -260,22 +294,53 @@ class SongbookStore:
         before = self._history_before
         deleted = self._history_deleted
         inserted = self._history_inserted
+        retired = self._history_retired
         self._history_before, self._history_deleted = {}, {}
         self._history_inserted = set()
-        if not before and not deleted:
+        self._history_retired = []
+        if not before and not deleted and not retired:
             return
-        device = None
-        now = utc_now()
+
+        def song_exists(state):
+            return conn.execute("SELECT 1 FROM songs WHERE uuid=?",
+                                (state["uuid"],)).fetchone() is not None
+
+        # (state before, state it was replaced by or None, deleted)
+        entries = []
+        retired_deleted = {state["uuid"]: state
+                           for _id, state, was_deleted in retired
+                           if was_deleted}
+        for song_id, state, was_deleted in retired:
+            entries.append((state, None if was_deleted
+                            else retired_deleted.get(state["uuid"]),
+                            was_deleted))
         for song_id, state in before.items():
             if song_id in inserted:
                 continue
-            if song_id in deleted:
+            entries.append((state, deleted.get(song_id), False))
+        for song_id, state in deleted.items():
+            entries.append((state, None, True))
+
+        device = None
+        now = utc_now()
+        for state, deleted_state, was_deleted in entries:
+            if was_deleted:
+                # Only a song that is really gone now was deleted.
+                if song_exists(state):
+                    continue
+                if device is None:
+                    device = self._history_device()
+                softchord_versions.insert_version(
+                    conn, state, self.history_source, "delete", device,
+                    saved_at=now, coalesce=False)
+                continue
+            if deleted_state is not None:
                 # Changed and then deleted in one transaction: keep the
                 # state from before the change as an overwrite row.
-                current = deleted[song_id]
+                current = deleted_state
             else:
                 current = softchord_versions.read_song_state(
-                    conn, song_id=song_id)
+                    conn, song_uuid=state["uuid"])
             if current is None or softchord_versions.same_content(state, current):
                 continue
             if device is None:
@@ -283,12 +348,6 @@ class SongbookStore:
             softchord_versions.insert_version(
                 conn, state, self.history_source, "overwrite", device,
                 saved_at=now)
-        for song_id, state in deleted.items():
-            if device is None:
-                device = self._history_device()
-            softchord_versions.insert_version(
-                conn, state, self.history_source, "delete", device,
-                saved_at=now, coalesce=False)
 
     def list_song_versions(self, song_uuid):
         """History of one song, newest first. [] when there is none."""
@@ -322,7 +381,7 @@ class SongbookStore:
         return softchord_versions.restore_version(
             self._conn(), version_uuid,
             self._history_device() if device is None else device,
-            source=self.history_source, now=now)
+            now=now)
 
     def restore_song_version_as_copy(self, version_uuid):
         """Add a version as a new song at the end of the list. Does not commit."""

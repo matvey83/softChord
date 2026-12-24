@@ -2100,11 +2100,10 @@ class SongbookSession(SongbookIO, QtCore.QObject):
         return self.songbook_original_path is None
 
     def _rollback_songbook(self):
-        conn = self.store.connection
-        if conn is None:
+        if self.store.connection is None:
             return
         try:
-            conn.rollback()
+            self.store.rollback()
         except sqlite3.Error:
             pass
 

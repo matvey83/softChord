@@ -170,8 +170,9 @@ def same_content(a, b):
 
 def _qualifies_as_window(row, device):
     # row: (id, saved_at, source, kind, device, label)
+    # A NULL device is unknown, not "the same device": it never coalesces.
     return (row[3] == "overwrite" and row[2] != "restore"
-            and row[5] is None and row[4] == device)
+            and row[5] is None and device is not None and row[4] == device)
 
 
 def insert_version(conn, state, source, kind, device, saved_at=None,
@@ -180,8 +181,9 @@ def insert_version(conn, state, source, kind, device, saved_at=None,
 
     Coalescing applies only to unlabeled overwrite rows whose source is not
     'restore'. The newest row of the song decides: it must be a qualifying
-    row of the same device (NULL equals NULL), and the new row's saved_at
-    must be less than 600 s after that row's saved_at. Then nothing is
+    row of the same known device (a NULL device never coalesces), and the
+    new row's saved_at must be no earlier than that row's saved_at and less
+    than 600 s after it. Then nothing is
     inserted and the window keeps its oldest state. Returns the new
     version_uuid, or None when the row was coalesced away.
     """
@@ -197,7 +199,7 @@ def insert_version(conn, state, source, kind, device, saved_at=None,
             "ORDER BY saved_at DESC, id DESC LIMIT 1",
             (state["uuid"],)).fetchone()
         if (newest is not None and _qualifies_as_window(newest, device)
-                and saved_at - newest[1] < COALESCE_WINDOW_SECONDS):
+                and 0 <= saved_at - newest[1] < COALESCE_WINDOW_SECONDS):
             return None
     version_uuid = new_uuid()
     conn.execute(
@@ -302,8 +304,7 @@ def _write_chords(conn, song_id, chords):
             "VALUES (?, ?, ?)", (song_id, character_num, chord))
 
 
-def restore_version(conn, version_uuid, device=None, source="desktop",
-                    now=None):
+def restore_version(conn, version_uuid, device=None, now=None):
     """Make a version the current content of its song, in the caller's
     transaction.
 
@@ -313,7 +314,6 @@ def restore_version(conn, version_uuid, device=None, source="desktop",
     Raises LookupError when the version or its song is missing (a deleted
     song must be brought back with undo delete first). Returns the song id.
     """
-    check_source(source)
     version = get_version(conn, version_uuid)
     if version is None:
         raise LookupError("No such version: %r" % (version_uuid,))

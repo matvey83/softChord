@@ -317,6 +317,8 @@ is keyed by `song_uuid` with no foreign key, so it survives delete and undo
 delete. The state before an overwriting save is stored only when title,
 subtitle, text or chords changed; renumbering stores nothing. Deletes store
 `kind = 'delete'`. Unlabeled same-device overwrite rows within 600 seconds of
-the start of the window are coalesced, keeping the oldest state. Nothing is
-pruned. The column meanings are shared with the sync server. See
+the start of the window are coalesced, keeping the oldest state. A NULL
+`device` (stored when the install id cannot be read or saved) never
+coalesces, and a `saved_at` earlier than the window row's does not coalesce.
+Nothing is pruned. The column meanings are shared with the sync server. See
 `docs/songbook_format.md`, "Song history (optional tables)".
