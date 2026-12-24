@@ -77,10 +77,27 @@ nonisolated enum SongbookOpenFailure: Equatable {
     }
 }
 
-/// Switching My songbooks or choosing Open from Files….
+/// Switching My songbooks, choosing Open from Files…, or a .songbook file the
+/// system hands the app (Files, AirDrop, Open in…).
 nonisolated enum SongbookChangeRequest: Equatable {
     case switchTo(UUID)
     case openFile
+    /// A file URL from `onOpenURL`. It opens through `openPickedFile`, the
+    /// same path as the file picker, so no picker is presented.
+    case openURL(URL)
+}
+
+/// URLs the system opens the app with. A file URL is a document to open (the
+/// app is registered only for .songbook, and `openPickedFile` still checks the
+/// file is a songbook). Anything else, such as the softchord:// login link,
+/// is not handled here; sign-in is not wired yet.
+nonisolated enum SongbookIncomingURL {
+    static func change(for url: URL) -> SongbookChangeRequest? {
+        guard url.isFileURL else {
+            return nil
+        }
+        return .openURL(url)
+    }
 }
 
 nonisolated enum SongbookChangeDecision: Equatable {
@@ -104,7 +121,7 @@ nonisolated struct SongbookImporterGate: Equatable {
     /// perform now, or nil when it waits for `alertDismissed()`.
     mutating func resolved(_ change: SongbookChangeRequest) -> SongbookChangeRequest? {
         switch change {
-        case .switchTo:
+        case .switchTo, .openURL:
             return change
         case .openFile:
             waitingForAlert = true
@@ -171,11 +188,21 @@ nonisolated struct SongbookSession: Equatable {
         current?.displayName ?? Songbook.demoResourceName
     }
 
-    /// The .songbook type if the system knows it, otherwise a generic data type
-    /// so the file picker still opens. The app is not registered as a document
-    /// handler for the extension (that is later).
+    /// The songbook type the app declares in Info.plist
+    /// (UTExportedTypeDeclarations). The same identifier, extension and MIME
+    /// type as the desktop app (softchord.spec, packaging/linux).
+    static let songbookTypeIdentifier = "com.matvey83.softchord.songbook"
+    static let songbookFileExtension = "songbook"
+    static let songbookMIMEType = "application/x-softchord-songbook"
+
+    /// The declared .songbook type. If the declaration is somehow not
+    /// registered, fall back to whatever the system maps the extension to, or
+    /// a generic data type, so the file picker still opens.
     static var songbookContentType: UTType {
-        UTType(filenameExtension: "songbook") ?? .data
+        if let declared = UTType(songbookTypeIdentifier), declared.conforms(to: .data) {
+            return declared
+        }
+        return UTType(filenameExtension: songbookFileExtension) ?? .data
     }
 
     static var temporaryDirectory: URL {
@@ -326,11 +353,28 @@ nonisolated struct SongbookSession: Equatable {
             currentId = entry.id
             Songbook.setCurrent(CurrentSongbook(displayName: entry.displayName, url: entry.url))
             SongSessionEdits.reset()
+            // AirDrop and Mail leave a copy in Documents/Inbox. The app
+            // already opened its own temp copy, so the Inbox file can go.
+            Self.removeInboxCopy(at: url)
             return nil
         } catch {
             Self.removeTemporaryFile(dest)
             return Self.openFailure(from: error, fileName: fileName, url: url)
         }
+    }
+
+    /// Open a file handed to the app. On failure, put back a draft that Save
+    /// had unpublished so the next switch or file still asks. ContentView
+    /// and the tests both call this.
+    mutating func openIncomingFile(
+        _ url: URL, restoreDraftIfOpenFails: SongSessionEdits.UnsavedDraft? = nil
+    ) -> SongbookOpenFailure? {
+        if let failure = openPickedFile(url) {
+            SongSessionEdits.restoreUnpublishedDraftAfterFailedOpen(
+                restoreDraftIfOpenFails)
+            return failure
+        }
+        return nil
     }
 
     /// Inspect a file before it is copied. Tests pass size and iCloud status
@@ -407,6 +451,36 @@ nonisolated struct SongbookSession: Equatable {
             songs = []
             loadError = String(describing: error)
         }
+    }
+
+    /// A file the system put in this app's Documents/Inbox (AirDrop or Mail).
+    /// The resolved path must be inside that folder, so a file anywhere else
+    /// — including a similarly named folder — is left alone.
+    static func isAppInboxFile(_ url: URL) -> Bool {
+        guard url.isFileURL,
+              let documents = FileManager.default.urls(
+                  for: .documentDirectory, in: .userDomainMask).first
+        else {
+            return false
+        }
+        let inbox = documents
+            .appendingPathComponent("Inbox", isDirectory: true)
+            .resolvingSymlinksInPath()
+        let file = url.resolvingSymlinksInPath()
+        let inboxPath = inbox.path
+        let prefix = inboxPath.hasSuffix("/") ? inboxPath : inboxPath + "/"
+        return file.path.hasPrefix(prefix)
+    }
+
+    /// Remove an Inbox copy after a successful open. Failures and files
+    /// outside Documents/Inbox are left as they are. The resolved URL is
+    /// deleted, so a symlink pointing at an Inbox file removes the Inbox
+    /// target, not the original entry.
+    static func removeInboxCopy(at url: URL) {
+        guard isAppInboxFile(url) else {
+            return
+        }
+        try? FileManager.default.removeItem(at: url.resolvingSymlinksInPath())
     }
 
     private static func copyToTemporaryFile(_ url: URL) throws -> URL {
