@@ -151,7 +151,9 @@ but are not drawn in `index.html`, so the script neither writes nor checks them.
 The song list header is the same kind of shared row on the web and iOS.
 The list shows the songbook name and ▾, the grey "Not saved" indicator, and
 Sign in, with Search below. The song page has no songbook header. See
-`#songbook-header` in `softChord_web/index.html` and `softChord_web/viewer.css`,
+`#songbook-header` in `softChord_web/index.html` and `softChord_web/viewer.css`
+(the web menu is in `softchord_songbook_menu.js` and Sign in in
+`softchord_account.js`),
 and `songbookHeader` in `SoftChord/SoftChord/ContentView.swift` (the menu and
 Open from Files are in `SongbookSession.swift`). Desktop keeps its own window
 title.
