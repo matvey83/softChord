@@ -64,6 +64,7 @@ from softchord_io import (
     SongbookIO,
     SongbookStore,
 )
+from softchord_print import SongbookPrint
 from softchord_session import (
     ChordDialog,
     CustomTextEdit,
@@ -81,7 +82,7 @@ class _SessionAttr:
 
     def __get__(self, obj, objtype=None):
         if obj is None:
-            for cls in (SongbookSession, SongbookIO):
+            for cls in (SongbookSession, SongbookIO, SongbookPrint):
                 if self.name in cls.__dict__:
                     return cls.__dict__[self.name]
             return self
@@ -192,7 +193,7 @@ class App(QtWidgets.QApplication):
 
 def _install_session_attrs():
     names = set(_SESSION_FIELDS)
-    for cls in (SongbookSession, SongbookIO):
+    for cls in (SongbookSession, SongbookIO, SongbookPrint):
         for name in cls.__dict__:
             if not name.startswith("__"):
                 names.add(name)
