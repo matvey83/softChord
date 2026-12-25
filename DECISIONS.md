@@ -164,6 +164,16 @@ The origin is `window.SOFTCHORD_API_ORIGIN` when that string is non-empty, other
 
 The cache buster is `?v=2026-11-10j`.
 
+## 2026-12-25 — viewer.js split: songbook menu and Sign in
+
+- Behavior-neutral refactor, based on master `cb4ebd6` (PRs #23, #24, #26 and #27 already merged). The songbook ▾ menu and opening songbooks moved to `softChord_web/softchord_songbook_menu.js` (`SongbookMenu.create`). Sign in and the account menu moved to `softChord_web/softchord_account.js` (`SongAccount.create`). Both follow `SongChordMode.create(host)`: viewer.js passes what they need and keeps the shown songbook, song addresses, epochs and drafts.
+- The moved code is unchanged apart from indentation. The one edit is the Saved-toast clear in `requestSongbook`, which is now `host.hideToast()` because the toast timer lives in viewer.js.
+- `updateSongbookChrome` stays in viewer.js. It sets the page title and the persist note, and `viewer.test.js` looks for it there.
+- viewer.js creates the account module where the sign-in wiring used to run, so its listeners and the first `GET /api/me` happen in the same order as before. viewer.js keeps its own `songbookMenu`, `accountMenu` and `signInPanel` lookups for outside clicks and Escape.
+- The two scripts load right after `config.js` and before `viewer.js`. The existing order is unchanged.
+- The PKCE `btoa(binary)` line moved with Sign in, so the web UTF-8 guard's allowlist entry and its scanner unit test name `softchord_account.js` instead of `viewer.js`. Nothing else in the tests changed.
+- The cache buster is `?v=2026-12-25`.
+
 ## Login desktop
 
 ### 2026-11-10 — Desktop tests copy the auth contract from 0775e82
