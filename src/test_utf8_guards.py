@@ -480,7 +480,7 @@ WEB_SKIP_FILES = {"sql-wasm.js"}
 
 # (file name, text on the line, why it is binary).
 WEB_ALLOWLIST = (
-    ("viewer.js", "btoa(binary)",
+    ("softchord_account.js", "btoa(binary)",
      "PKCE verifier: base64 of random bytes, not text"),
 )
 
@@ -1086,7 +1086,7 @@ class TestWebUtf8Guard(_GuardCase):
             "bad.js", 1, "utf-8")
         self.assertEqual(scan_js_source(
             "var verifier = btoa(binary).replace(/=+$/g, \"\");\n",
-            "viewer.js"), [])
+            "softchord_account.js"), [])
         self.assertEqual(self.scan(
             "new TextDecoder(\"utf-8\").decode(b);\nCSS.escape(id);\n"), [])
 
