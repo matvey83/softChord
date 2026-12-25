@@ -332,3 +332,25 @@ the start of the window are coalesced, keeping the oldest state. A NULL
 coalesces, and a `saved_at` earlier than the window row's does not coalesce.
 Nothing is pruned. The column meanings are shared with the sync server. See
 `docs/songbook_format.md`, "Song history (optional tables)".
+
+## 2026-12-25 — Shared vectors for the room right of a line
+
+- The task asked to build the 10-letter room right of a line in all three
+  apps. It was already on master (e67c66d, before 3d3149e), so this change
+  adds only what was missing: shared golden vectors and the tests that read
+  them. The branch starts from master cb4ebd6, which is newer than the 3d3149e
+  the task named, because PRs #23, #24, #26, #27 and #28 merged meanwhile.
+- `tests/chord_room_vectors.json` has three parts: `rooms` (the spaces a line
+  gets), `tidies` (the spaces a move or delete takes away, a delete being a
+  tidy with the chord left out) and `nudges` (Left and Right pressed in turn).
+  A drag is not in the file: where it lands depends on pixels, and it is built
+  from the same room, jump and tidy rules the vectors cover.
+- Desktop runs `nudges` through `processKeyPressed` on a temp songbook, so the
+  real key path is checked. Web had that path inside `softchord_chord_mode.js`
+  `nudge`; it is now the pure `SongChordEdit.nudgedWithRoom` (the same three
+  calls), which `nudge` calls and the vectors test. iPhone already had
+  `SongLyricChords.nudgedWithRoom`.
+- The web cache buster is `?v=2026-12-25`, because `softchord_chord_mode.js`
+  now needs the new function in `softchord_chord_edit.js`.
+- A line of only spaces with a chord on it is left out of the vectors: the
+  docs and the three apps differ there (see `KNOWN_ISSUES.md`).

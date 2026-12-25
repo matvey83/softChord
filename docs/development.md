@@ -72,7 +72,9 @@ into the app; the app reads that copy and never writes it.
 
 The shared cases in `tests/` are run by the Python, Swift and JS tests alike:
 `chord_vectors.json` (chord strings), `lyric_chord_vectors.json` (chords
-following lyric edits) and `chord_move_vectors.json` (chord moves).
+following lyric edits), `chord_move_vectors.json` (chord moves) and
+`chord_room_vectors.json` (the room right of a line: its spaces, tidying, and
+the arrow keys).
 
 ## Regenerating UI modules
 

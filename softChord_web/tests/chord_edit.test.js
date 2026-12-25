@@ -13,6 +13,8 @@ const SoftchordChords = chordsApi.SoftchordChords;
 // The cases the desktop and iPhone tests read too, so the three agree.
 const vectors = JSON.parse(fs.readFileSync(
   path.join(__dirname, "..", "..", "tests", "chord_move_vectors.json"), "utf8"));
+const roomVectors = JSON.parse(fs.readFileSync(
+  path.join(__dirname, "..", "..", "tests", "chord_room_vectors.json"), "utf8"));
 
 function chord(index, note) {
   return {
@@ -53,6 +55,55 @@ test("the shared direction vectors give the same direction", function () {
     assert.equal(
       SongChordEdit.dragDirection(item.text, item.chord, item.previous, item.target),
       item.expected, item.name);
+  });
+});
+
+function sortedPositions(chords) {
+  return positions(chords).sort(function (a, b) { return a - b; });
+}
+
+test("the shared room vectors give a line the same spaces", function () {
+  assert.ok(roomVectors.rooms.length > 10);
+  roomVectors.rooms.forEach(function (item) {
+    var room = SongChordEdit.withRoom(item.text, item.chords.map(function (at) { return chord(at); }), item.index);
+    assert.equal(room.text, item.expected_text, item.name);
+    assert.deepEqual(sortedPositions(room.chords), item.expected_chords, item.name);
+  });
+});
+
+test("the shared tidy vectors take away the same spaces", function () {
+  assert.ok(roomVectors.tidies.length > 10);
+  roomVectors.tidies.forEach(function (item) {
+    var tidy = SongChordEdit.tidied(
+      item.text, item.chords.map(function (at) { return chord(at); }), item.index, item.touched);
+    assert.equal(tidy.text, item.expected_text, item.name);
+    assert.deepEqual(sortedPositions(tidy.chords), item.expected_chords, item.name);
+    assert.equal(tidy.index, item.expected_index, item.name);
+  });
+});
+
+test("the shared arrow-key vectors move the chord and its spaces the same way", function () {
+  assert.ok(roomVectors.nudges.length > 5);
+  roomVectors.nudges.forEach(function (item) {
+    var text = item.text;
+    var chords = item.chords.map(function (at, i) { return chord(at, i % 12); });
+    var selected = item.selected;
+    item.keys.forEach(function (key, step) {
+      var label = item.name + " (key " + step + ")";
+      var next = SongChordEdit.nudgedWithRoom(text, chords, selected, key);
+      var expected = item.expected[step];
+      if (expected === null) {
+        assert.equal(next, null, label);
+        return;
+      }
+      assert.ok(next, label);
+      assert.equal(next.text, expected.text, label);
+      assert.deepEqual(sortedPositions(next.chords), expected.chords, label);
+      assert.equal(next.index, expected.selected, label);
+      text = next.text;
+      chords = next.chords;
+      selected = next.index;
+    });
   });
 });
 
