@@ -2007,6 +2007,88 @@ struct ChordJumpTests {
     }
 }
 
+/// tests/chord_room_vectors.json: the room right of a line. The same cases are run
+/// by test_song.py TestChordRoomVectors and chord_edit.test.js.
+struct ChordRoomVectorTests {
+    private func chords(_ value: Any?) -> [SongChord] {
+        (value as? [Int] ?? []).enumerated().map { item in
+            SongChord(
+                characterNum: item.element, noteId: item.offset % 12, chordTypeId: 0, bassNoteId: -1,
+                marker: "", inParentheses: false)
+        }
+    }
+
+    private func vectors() throws -> [String: Any] {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("tests/chord_room_vectors.json")
+        return try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    @Test func sharedRoomVectors() throws {
+        let cases = try #require(vectors()["rooms"] as? [[String: Any]])
+        #expect(cases.count > 10)
+        for item in cases {
+            let name = item["name"] as? String ?? ""
+            let room = SongLyricChords.withRoom(
+                chords(item["chords"]), in: item["text"] as? String ?? "", at: item["index"] as? Int ?? 0)
+            #expect(room.text == item["expected_text"] as? String, "\(name)")
+            #expect(room.chords.map(\.characterNum).sorted() == item["expected_chords"] as? [Int], "\(name)")
+        }
+    }
+
+    @Test func sharedTidyVectors() throws {
+        let cases = try #require(vectors()["tidies"] as? [[String: Any]])
+        #expect(cases.count > 10)
+        for item in cases {
+            let name = item["name"] as? String ?? ""
+            let tidy = SongLyricChords.tidied(
+                chords(item["chords"]), in: item["text"] as? String ?? "",
+                touched: item["touched"] as? [Int] ?? [])
+            #expect(tidy.text == item["expected_text"] as? String, "\(name)")
+            #expect(tidy.chords.map(\.characterNum).sorted() == item["expected_chords"] as? [Int], "\(name)")
+            let index = (item["index"] as? Int).map { tidy.moved($0) }
+            #expect(index == item["expected_index"] as? Int, "\(name)")
+        }
+    }
+
+    /// The hardware Left and Right arrows (SongLyricChords.nudgedWithRoom), pressed in turn.
+    @Test func sharedArrowKeyVectors() throws {
+        let cases = try #require(vectors()["nudges"] as? [[String: Any]])
+        #expect(cases.count > 5)
+        for item in cases {
+            let name = item["name"] as? String ?? ""
+            var text = item["text"] as? String ?? ""
+            var current = chords(item["chords"])
+            var selected = item["selected"] as? Int ?? 0
+            let keys = item["keys"] as? [Int] ?? []
+            let expected = item["expected"] as? [Any] ?? []
+            #expect(keys.count == expected.count, "\(name)")
+            for (step, key) in keys.enumerated() where step < expected.count {
+                let next = SongLyricChords.nudgedWithRoom(current, in: text, from: selected, direction: key)
+                guard let want = expected[step] as? [String: Any] else {
+                    #expect(next == nil, "\(name) (key \(step))")
+                    continue
+                }
+                guard let next else {
+                    #expect(Bool(false), "\(name) (key \(step)): the chord did not move")
+                    break
+                }
+                #expect(next.tidy.text == want["text"] as? String, "\(name) (key \(step))")
+                #expect(
+                    next.tidy.chords.map(\.characterNum).sorted() == want["chords"] as? [Int],
+                    "\(name) (key \(step))")
+                #expect(next.chordAt == want["selected"] as? Int, "\(name) (key \(step))")
+                text = next.tidy.text
+                current = next.tidy.chords
+                selected = next.chordAt
+            }
+        }
+    }
+}
+
 /// A random generator that gives the same numbers every run (SplitMix64), so a
 /// failing random test can be run again. Change the seed to try other cases.
 struct SeededGenerator: RandomNumberGenerator {

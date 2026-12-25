@@ -6,8 +6,9 @@
 //   softchord_text.py     next_free_character, chord_drag_direction, line_letter_range
 //   softchord_text.swift  SongLyricChords.nextFreeCharacter, dragDirection, letterRange,
 //                         draggedChord, reattached, replaced, deleted, ChordEntry
-// tests/chord_move_vectors.json holds the jump and direction cases that all three
-// test suites read.
+// tests/chord_move_vectors.json holds the jump and direction cases, and
+// tests/chord_room_vectors.json the room right of a line, that all three test
+// suites read.
 //
 // Positions are indexes of Unicode code points, like the chords' characterNum. The
 // one difference from the other apps: the web sheet draws a letter with its accents
@@ -389,6 +390,22 @@
     };
   }
 
+  // {text, chords, index}: the Left (-1) or Right (1) arrow key on the chord on
+  // index. The line gets room first (withRoom), the chord goes to the next free
+  // letter that way (nudged), and the lines it left and went to lose the spaces no
+  // chord needs (tidied). index is where the chord is now. Null when there is no
+  // chord on index or no free letter that way.
+  // MIRRORED: softchord_session.py processKeyPressed Left/Right,
+  // softchord_text.swift SongLyricChords.nudgedWithRoom.
+  function nudgedWithRoom(text, chords, index, direction) {
+    var room = withRoom(text, chords, index);
+    var step = nudged(room.chords, room.text, index, direction);
+    if (!step) {
+      return null;
+    }
+    return tidied(room.text, step.chords, step.chordAt, [index, step.chordAt]);
+  }
+
   // The m key: major becomes minor and any other chord becomes major. Null for no
   // chord and for an unrecognized chord. Same as the desktop editor's m key.
   function toggledMinor(chords, text, index) {
@@ -456,5 +473,6 @@
     ROOM: ROOM,
     withRoom: withRoom,
     tidied: tidied,
+    nudgedWithRoom: nudgedWithRoom,
   };
 });

@@ -101,8 +101,11 @@ the chord field.
 ## Room right of a line
 
 The same in all three apps (desktop `chord_room` and `tidy_chord_room` in
-`softchord_text.py`, web `withRoom` and `tidied` in `softchord_chord_edit.js`,
-iPhone `SongLyricChords.withRoom`, `tidied` and `movedWithRoom`):
+`softchord_text.py`, web `withRoom`, `tidied` and `nudgedWithRoom` in
+`softchord_chord_edit.js`, iPhone `SongLyricChords.withRoom`, `tidied`,
+`movedWithRoom` and `nudgedWithRoom`). The shared cases in
+`tests/chord_room_vectors.json` are run by all three apps' tests (the desktop
+runs the arrow keys through the editor):
 
 - A chord can sit up to **10 letters right of the last letter of its line**
   (the last letter that is not a space). It sits there on real spaces: dragging

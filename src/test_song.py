@@ -46,8 +46,9 @@ from PyQt6.QtTest import QTest
 import softchord
 import softchord_chords
 import softchord_session
-from softchord_text import (chord_drag_direction, lyric_renumber_map,
-                            next_free_character)
+from softchord_text import (chord_drag_direction, chord_room,
+                            lyric_renumber_map, next_free_character,
+                            tidy_chord_room, tidy_moved)
 from softchord_layout import QtDocumentLayout, SongLayout
 from softchord_io import (
     _chord_tokens,
@@ -6310,6 +6311,83 @@ class TestChordMoveVectors(unittest.TestCase):
                 step = 1 if landing >= target else -1
                 for between in range(target, landing, step):
                     self.assertIn(between, occupied)
+
+
+
+class TestChordRoomVectors(unittest.TestCase):
+    """tests/chord_room_vectors.json: the same cases are run by the Swift and
+    JS tests. The arrow keys go through the editor, as a person presses them."""
+
+    PATH = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "tests",
+        "chord_room_vectors.json")
+
+    @classmethod
+    def setUpClass(cls):
+        with open(cls.PATH, encoding="utf-8") as fh:
+            cls.vectors = json.load(fh)
+
+    def test_vectors_are_not_empty(self):
+        self.assertGreater(len(self.vectors["rooms"]), 10)
+        self.assertGreater(len(self.vectors["tidies"]), 10)
+        self.assertGreater(len(self.vectors["nudges"]), 5)
+
+    def test_every_room(self):
+        for case in self.vectors["rooms"]:
+            with self.subTest(name=case["name"]):
+                text, at, count = chord_room(case["text"], case["index"])
+                self.assertEqual(text, case["expected_text"])
+                self.assertEqual(
+                    sorted(c + count if c >= at else c for c in case["chords"]),
+                    case["expected_chords"])
+
+    def test_every_tidy(self):
+        for case in self.vectors["tidies"]:
+            with self.subTest(name=case["name"]):
+                text, gaps = tidy_chord_room(case["text"], case["chords"],
+                                             case["touched"])
+                self.assertEqual(text, case["expected_text"])
+                self.assertEqual(
+                    sorted(tidy_moved(gaps, c) for c in case["chords"]),
+                    case["expected_chords"])
+                self.assertEqual(tidy_moved(gaps, case["index"]),
+                                 case["expected_index"])
+
+    def test_every_nudge_through_the_editor(self):
+        app = test_app()
+        for case in self.vectors["nudges"]:
+            with self.subTest(name=case["name"]):
+                td = open_empty_temp_songbook(app)
+                try:
+                    insert_and_select_song(app, text=case["text"])
+                    app.chordEditorSelected()
+                    song = app.current_song
+                    for note, position in enumerate(case["chords"]):
+                        song.addChord(SongChord(song, position, note % 12, 0,
+                                                -1, "", 0))
+                    app.selected_char_num = case["selected"]
+                    for step, (key, expected) in enumerate(
+                            zip(case["keys"], case["expected"])):
+                        before = (song.getAllText(), sorted(
+                            c.character_num for c in song.iterateAllChords()))
+                        moved = app.processKeyPressed(
+                            Qt.Key.Key_Left if key < 0 else Qt.Key.Key_Right)
+                        now = (song.getAllText(), sorted(
+                            c.character_num for c in song.iterateAllChords()))
+                        if expected is None:
+                            self.assertFalse(moved, step)
+                            self.assertEqual(now, before, step)
+                            continue
+                        self.assertTrue(moved, step)
+                        self.assertEqual(
+                            now, (expected["text"], expected["chords"]), step)
+                        self.assertEqual(app.selected_char_num,
+                                         expected["selected"], step)
+                finally:
+                    if app.edit_session is not None:
+                        app._endEdit()
+                    app.setCurrentSongbook(None)
+                    shutil.rmtree(td, ignore_errors=True)
 
 
 class TestChordTextValidity(unittest.TestCase):

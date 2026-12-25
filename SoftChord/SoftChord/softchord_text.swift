@@ -486,7 +486,7 @@ enum SongLyricChords {
     /// where the chord is in the result. Nil when there is no chord on `from` or no
     /// free letter that way (a line break stops it, as on the desktop and web).
     /// MIRRORED: softchord_session.py processKeyPressed Left/Right,
-    /// softchord_chord_mode.js nudge.
+    /// softchord_chord_edit.js nudgedWithRoom (softchord_chord_mode.js nudge).
     nonisolated static func nudgedWithRoom(
         _ chords: [SongChord], in text: String, from: Int, direction: Int
     ) -> (tidy: ChordTidy, chordAt: Int)? {

@@ -1,0 +1,523 @@
+{
+ "description": "Shared cases for the room right of a line: a chord can go up to 10 letters right of the last letter of its line that is not a space, on spaces the line gets for it, and the lines a chord left or went to lose the spaces at their end that no chord needs. Python, Swift and JS tests all read this file. Indices are Unicode code points; chords are the letters that have a chord, in order. rooms: the line that holds index gets its spaces (expected_text), and the chords move with the text (expected_chords). tidies: the lines that hold a position of touched lose the spaces at their end past their last chord; index (a position, or null) is where expected_index is now. A deleted chord is left out of chords and its position is touched. nudges: the Left (-1) and Right (1) arrow keys pressed in turn on the chord on selected; after each key the text, the chords and where the moved chord is now, or null when that key changes nothing.",
+ "rooms": [
+  {
+   "name": "a chord on the last letter gives the line 10 spaces",
+   "text": "Hi you\nab",
+   "index": 5,
+   "chords": [0, 5, 7],
+   "expected_text": "Hi you          \nab",
+   "expected_chords": [0, 5, 17]
+  },
+  {
+   "name": "any letter of the line pads the same line",
+   "text": "Hi you\nab",
+   "index": 0,
+   "chords": [0, 5, 7],
+   "expected_text": "Hi you          \nab",
+   "expected_chords": [0, 5, 17]
+  },
+  {
+   "name": "a line with some spaces at its end gets the rest",
+   "text": "Hi you   \nab",
+   "index": 8,
+   "chords": [0, 8, 10],
+   "expected_text": "Hi you          \nab",
+   "expected_chords": [0, 8, 17]
+  },
+  {
+   "name": "a line that has all its room is unchanged",
+   "text": "ab          ",
+   "index": 11,
+   "chords": [11],
+   "expected_text": "ab          ",
+   "expected_chords": [11]
+  },
+  {
+   "name": "more than 10 spaces at the end stay as they are",
+   "text": "ab            ",
+   "index": 3,
+   "chords": [13],
+   "expected_text": "ab            ",
+   "expected_chords": [13]
+  },
+  {
+   "name": "a line break has no room",
+   "text": "ab\ncd",
+   "index": 2,
+   "chords": [0],
+   "expected_text": "ab\ncd",
+   "expected_chords": [0]
+  },
+  {
+   "name": "a position past the end of the text has no room",
+   "text": "ab",
+   "index": 2,
+   "chords": [0],
+   "expected_text": "ab",
+   "expected_chords": [0]
+  },
+  {
+   "name": "a negative position has no room",
+   "text": "ab",
+   "index": -1,
+   "chords": [0],
+   "expected_text": "ab",
+   "expected_chords": [0]
+  },
+  {
+   "name": "empty text has no room",
+   "text": "",
+   "index": 0,
+   "chords": [],
+   "expected_text": "",
+   "expected_chords": []
+  },
+  {
+   "name": "a line of only spaces gets no room",
+   "text": "   \nab",
+   "index": 1,
+   "chords": [1, 4],
+   "expected_text": "   \nab",
+   "expected_chords": [1, 4]
+  },
+  {
+   "name": "the last line, with no line break after it",
+   "text": "ab\ncd",
+   "index": 4,
+   "chords": [0, 4],
+   "expected_text": "ab\ncd          ",
+   "expected_chords": [0, 4]
+  },
+  {
+   "name": "a middle line pads and the chords after it move",
+   "text": "a\nbc\nd",
+   "index": 2,
+   "chords": [0, 3, 5],
+   "expected_text": "a\nbc          \nd",
+   "expected_chords": [0, 3, 15]
+  },
+  {
+   "name": "a tab counts as a letter, not a space",
+   "text": "ab\t\ncd",
+   "index": 2,
+   "chords": [2, 4],
+   "expected_text": "ab\t          \ncd",
+   "expected_chords": [2, 14]
+  },
+  {
+   "name": "Cyrillic and an emoji are one letter each",
+   "text": "Да 🎵\nab",
+   "index": 3,
+   "chords": [0, 3, 5],
+   "expected_text": "Да 🎵          \nab",
+   "expected_chords": [0, 3, 15]
+  }
+ ],
+ "tidies": [
+  {
+   "name": "the spaces past the last chord go",
+   "text": "Hi you          \nab",
+   "chords": [0, 8, 17],
+   "touched": [15, 8],
+   "index": 8,
+   "expected_text": "Hi you   \nab",
+   "expected_chords": [0, 8, 10],
+   "expected_index": 8
+  },
+  {
+   "name": "a chord moved back onto the words takes all the spaces",
+   "text": "Hi you          \nab",
+   "chords": [0, 3, 17],
+   "touched": [15, 3],
+   "index": 3,
+   "expected_text": "Hi you\nab",
+   "expected_chords": [0, 3, 7],
+   "expected_index": 3
+  },
+  {
+   "name": "deleting the chord on a space at the end takes its spaces",
+   "text": "Hi you   \nab",
+   "chords": [0, 10],
+   "touched": [8],
+   "index": null,
+   "expected_text": "Hi you\nab",
+   "expected_chords": [0, 7],
+   "expected_index": null
+  },
+  {
+   "name": "a chord on the last space keeps the spaces up to it",
+   "text": "ab    ",
+   "chords": [3],
+   "touched": [3],
+   "index": 3,
+   "expected_text": "ab  ",
+   "expected_chords": [3],
+   "expected_index": 3
+  },
+  {
+   "name": "lines that were not touched keep their spaces",
+   "text": "ab  \ncd  ",
+   "chords": [],
+   "touched": [1],
+   "index": null,
+   "expected_text": "ab\ncd  ",
+   "expected_chords": [],
+   "expected_index": null
+  },
+  {
+   "name": "a line of only spaces keeps them",
+   "text": "   \nab  ",
+   "chords": [],
+   "touched": [1, 5],
+   "index": null,
+   "expected_text": "   \nab",
+   "expected_chords": [],
+   "expected_index": null
+  },
+  {
+   "name": "a tab stays, and so do the spaces before it",
+   "text": "a \t  \nb",
+   "chords": [],
+   "touched": [0],
+   "index": null,
+   "expected_text": "a \t\nb",
+   "expected_chords": [],
+   "expected_index": null
+  },
+  {
+   "name": "a position in the spaces that went moves to where they started",
+   "text": "ab   ",
+   "chords": [],
+   "touched": [3],
+   "index": 4,
+   "expected_text": "ab",
+   "expected_chords": [],
+   "expected_index": 2
+  },
+  {
+   "name": "two touched lines, and a chord after both moves by both",
+   "text": "a  \nb  \nc",
+   "chords": [8],
+   "touched": [1, 5],
+   "index": 8,
+   "expected_text": "a\nb\nc",
+   "expected_chords": [4],
+   "expected_index": 4
+  },
+  {
+   "name": "a touched line break belongs to the line before it",
+   "text": "ab  \ncd",
+   "chords": [],
+   "touched": [4],
+   "index": null,
+   "expected_text": "ab\ncd",
+   "expected_chords": [],
+   "expected_index": null
+  },
+  {
+   "name": "a touched position at the end of the text is the last line",
+   "text": "ab  ",
+   "chords": [],
+   "touched": [4],
+   "index": null,
+   "expected_text": "ab",
+   "expected_chords": [],
+   "expected_index": null
+  },
+  {
+   "name": "nothing to take away gives the same text and chords",
+   "text": "ab\ncd",
+   "chords": [1, 3],
+   "touched": [1, 3],
+   "index": 1,
+   "expected_text": "ab\ncd",
+   "expected_chords": [1, 3],
+   "expected_index": 1
+  },
+  {
+   "name": "Cyrillic and an emoji are one letter each",
+   "text": "Да 🎵   \nab",
+   "chords": [5, 9],
+   "touched": [5],
+   "index": 5,
+   "expected_text": "Да 🎵  \nab",
+   "expected_chords": [5, 8],
+   "expected_index": 5
+  }
+ ],
+ "nudges": [
+  {
+   "name": "Right past the end adds a space a press, the 11th does nothing, Left takes them away",
+   "text": "Hi you\nab",
+   "chords": [0, 5, 7],
+   "selected": 5,
+   "keys": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1],
+   "expected": [
+    {
+     "text": "Hi you \nab",
+     "chords": [0, 6, 8],
+     "selected": 6
+    },
+    {
+     "text": "Hi you  \nab",
+     "chords": [0, 7, 9],
+     "selected": 7
+    },
+    {
+     "text": "Hi you   \nab",
+     "chords": [0, 8, 10],
+     "selected": 8
+    },
+    {
+     "text": "Hi you    \nab",
+     "chords": [0, 9, 11],
+     "selected": 9
+    },
+    {
+     "text": "Hi you     \nab",
+     "chords": [0, 10, 12],
+     "selected": 10
+    },
+    {
+     "text": "Hi you      \nab",
+     "chords": [0, 11, 13],
+     "selected": 11
+    },
+    {
+     "text": "Hi you       \nab",
+     "chords": [0, 12, 14],
+     "selected": 12
+    },
+    {
+     "text": "Hi you        \nab",
+     "chords": [0, 13, 15],
+     "selected": 13
+    },
+    {
+     "text": "Hi you         \nab",
+     "chords": [0, 14, 16],
+     "selected": 14
+    },
+    {
+     "text": "Hi you          \nab",
+     "chords": [0, 15, 17],
+     "selected": 15
+    },
+    null,
+    {
+     "text": "Hi you         \nab",
+     "chords": [0, 14, 16],
+     "selected": 14
+    },
+    {
+     "text": "Hi you        \nab",
+     "chords": [0, 13, 15],
+     "selected": 13
+    },
+    {
+     "text": "Hi you       \nab",
+     "chords": [0, 12, 14],
+     "selected": 12
+    },
+    {
+     "text": "Hi you      \nab",
+     "chords": [0, 11, 13],
+     "selected": 11
+    },
+    {
+     "text": "Hi you     \nab",
+     "chords": [0, 10, 12],
+     "selected": 10
+    },
+    {
+     "text": "Hi you    \nab",
+     "chords": [0, 9, 11],
+     "selected": 9
+    },
+    {
+     "text": "Hi you   \nab",
+     "chords": [0, 8, 10],
+     "selected": 8
+    },
+    {
+     "text": "Hi you  \nab",
+     "chords": [0, 7, 9],
+     "selected": 7
+    },
+    {
+     "text": "Hi you \nab",
+     "chords": [0, 6, 8],
+     "selected": 6
+    },
+    {
+     "text": "Hi you\nab",
+     "chords": [0, 5, 7],
+     "selected": 5
+    },
+    {
+     "text": "Hi you\nab",
+     "chords": [0, 4, 7],
+     "selected": 4
+    }
+   ]
+  },
+  {
+   "name": "Right over a chord on a space at the end jumps it",
+   "text": "ab  ",
+   "chords": [1, 2],
+   "selected": 1,
+   "keys": [1, 1, -1, -1],
+   "expected": [
+    {
+     "text": "ab  ",
+     "chords": [2, 3],
+     "selected": 3
+    },
+    {
+     "text": "ab   ",
+     "chords": [2, 4],
+     "selected": 4
+    },
+    {
+     "text": "ab  ",
+     "chords": [2, 3],
+     "selected": 3
+    },
+    {
+     "text": "ab ",
+     "chords": [1, 2],
+     "selected": 1
+    }
+   ]
+  },
+  {
+   "name": "Right with the last room taken does nothing",
+   "text": "ab          ",
+   "chords": [10, 11],
+   "selected": 10,
+   "keys": [1],
+   "expected": [
+    null
+   ]
+  },
+  {
+   "name": "Left from a space at the end walks back and tidies",
+   "text": "ab   ",
+   "chords": [4],
+   "selected": 4,
+   "keys": [-1, -1, -1, -1],
+   "expected": [
+    {
+     "text": "ab  ",
+     "chords": [3],
+     "selected": 3
+    },
+    {
+     "text": "ab ",
+     "chords": [2],
+     "selected": 2
+    },
+    {
+     "text": "ab",
+     "chords": [1],
+     "selected": 1
+    },
+    {
+     "text": "ab",
+     "chords": [0],
+     "selected": 0
+    }
+   ]
+  },
+  {
+   "name": "Left from the first letter does nothing",
+   "text": "ab",
+   "chords": [0],
+   "selected": 0,
+   "keys": [-1],
+   "expected": [
+    null
+   ]
+  },
+  {
+   "name": "a letter with no chord does not move",
+   "text": "ab",
+   "chords": [0],
+   "selected": 1,
+   "keys": [1, -1],
+   "expected": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "the room is on the selected chord's line only",
+   "text": "a\nbc\nd",
+   "chords": [0, 3, 5],
+   "selected": 3,
+   "keys": [1, 1, -1, -1],
+   "expected": [
+    {
+     "text": "a\nbc \nd",
+     "chords": [0, 4, 6],
+     "selected": 4
+    },
+    {
+     "text": "a\nbc  \nd",
+     "chords": [0, 5, 7],
+     "selected": 5
+    },
+    {
+     "text": "a\nbc \nd",
+     "chords": [0, 4, 6],
+     "selected": 4
+    },
+    {
+     "text": "a\nbc\nd",
+     "chords": [0, 3, 5],
+     "selected": 3
+    }
+   ]
+  },
+  {
+   "name": "a chord on a line of only spaces gets no room",
+   "text": "  \nab",
+   "chords": [1],
+   "selected": 1,
+   "keys": [1],
+   "expected": [
+    null
+   ]
+  },
+  {
+   "name": "Cyrillic and an emoji are one letter each",
+   "text": "Да 🎵\nab",
+   "chords": [0, 3, 5],
+   "selected": 3,
+   "keys": [1, 1, -1, -1],
+   "expected": [
+    {
+     "text": "Да 🎵 \nab",
+     "chords": [0, 4, 6],
+     "selected": 4
+    },
+    {
+     "text": "Да 🎵  \nab",
+     "chords": [0, 5, 7],
+     "selected": 5
+    },
+    {
+     "text": "Да 🎵 \nab",
+     "chords": [0, 4, 6],
+     "selected": 4
+    },
+    {
+     "text": "Да 🎵\nab",
+     "chords": [0, 3, 5],
+     "selected": 3
+    }
+   ]
+  }
+ ]
+}

@@ -673,14 +673,12 @@
 
     function nudge(direction) {
       var d = host.draft();
-      // Right of the last letter there is room for ROOM more (SongChordEdit.withRoom).
-      var room = root.SongChordEdit.withRoom(d.text, d.chords, selected);
-      var step = root.SongChordEdit.nudged(room.chords, room.text, selected, direction);
-      if (!step) {
+      // Right of the last letter there is room for ROOM more (SongChordEdit.nudgedWithRoom).
+      var tidy = root.SongChordEdit.nudgedWithRoom(d.text, d.chords, selected, direction);
+      if (!tidy) {
         announce("The chord cannot move " + (direction < 0 ? "left" : "right") + " from here");
         return;
       }
-      var tidy = root.SongChordEdit.tidied(room.text, step.chords, step.chordAt, [selected, step.chordAt]);
       selected = tidy.index;
       edit(tidy.chords, "Moved", tidy.text);
     }
