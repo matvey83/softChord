@@ -81,7 +81,7 @@ jobs:
       # Every OS runs to the end, so one run shows all the failures.
       fail-fast: false
       matrix:
-        # macos-15 (arm64): GitHub retired the macos-14 image on 2026-11-02.
+        # macos-15: GitHub-hosted Apple Silicon (arm64) runner.
         os: [ubuntu-22.04, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -214,7 +214,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             id: macos-arm64
             arch: arm64
           - os: macos-15-intel
