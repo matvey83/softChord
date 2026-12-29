@@ -8,7 +8,7 @@ Standalone builds use [PyInstaller](https://pyinstaller.org/) 6 from `softchord.
 
 GitHub Actions (`.github/workflows/build.yml`) builds Apple Silicon and Intel macOS `.dmg`s, a Windows `.zip` and `.exe`, and a Linux `.AppImage` and `.tar.gz` when a `v*` tag is pushed, or on demand via **Actions → Build → Run workflow** (leave *release_tag* empty to only build; the files are on the run page under *Artifacts*). A tag must be `v` plus the version in `softchord_version.py`. If the tag has no GitHub release yet, the workflow creates a draft one with `docs/release_notes/<tag>.md` as its notes.
 
-Nothing is built until all the tests pass (the `test` and `test-ios` jobs): the desktop tests (`src/test_song.py`, `src/softchord_test.py`, with `QT_QPA_PLATFORM=offscreen`) and the web tests (`node --test` in `softChord_web`, with `SOFTCHORD_REQUIRE_BROWSER=1` so a missing Chrome fails them) on Ubuntu 22.04, macOS 14 and Windows, and the iOS tests (`xcodebuild test`, iPhone 17 simulator) on the macOS 26 image. A failed test stops the release; the run page shows which.
+Nothing is built until all the tests pass (the `test` and `test-ios` jobs): the desktop tests (`src/test_song.py`, `src/softchord_test.py`, with `QT_QPA_PLATFORM=offscreen`) and the web tests (`node --test` in `softChord_web`, with `SOFTCHORD_REQUIRE_BROWSER=1` so a missing Chrome fails them) on Ubuntu 22.04, `macos-15` (arm64) and Windows, and the iOS tests (`xcodebuild test`, iPhone 17 simulator) on the macOS 26 image. A failed test stops the release; the run page shows which.
 
 You can also build locally. Build **on the OS you want to ship** (a Mac cannot produce the Windows `.exe`, and vice versa).
 
